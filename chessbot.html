@@ -419,6 +419,7 @@
         .spectator-actions {
             display: flex;
             gap: 6px;
+            flex-wrap: wrap;
         }
         .spectator-actions button {
             width: auto;
@@ -426,6 +427,59 @@
             padding: 6px 10px;
             font-size: 12px;
             font-weight: bold;
+        }
+
+        /* --- LIVE VOICE BAR (STUDENT & ADMIN MIC CONTROLS) --- */
+        #studentVoiceBar {
+            display: none;
+            background: rgba(0, 0, 0, 0.65);
+            border: 1px solid rgba(243, 156, 18, 0.55);
+            border-radius: 8px;
+            padding: 8px 12px;
+            font-size: 13px;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 8px;
+        }
+        #studentVoiceBar.voice-incoming {
+            border-color: #2ecc71;
+            background: rgba(0, 0, 0, 0.78);
+        }
+        .voice-actions {
+            display: flex;
+            gap: 6px;
+            align-items: center;
+        }
+        .voice-actions button {
+            width: auto;
+            margin: 0;
+            padding: 6px 10px;
+            font-size: 12px;
+            font-weight: bold;
+            border: none;
+        }
+        .btn-mic-off { background: #34495e !important; color: #fff !important; }
+        .btn-mic-off:hover { background: #2c3e50 !important; }
+        .btn-mic-on {
+            background: #27ae60 !important;
+            color: #fff !important;
+            box-shadow: 0 0 8px rgba(46, 204, 113, 0.7);
+            animation: pulse-signal 1.5s infinite ease-in-out;
+        }
+        .btn-mic-on:hover { background: #2ecc71 !important; }
+        .btn-talk { background: #16a085; }
+        .btn-talk:hover { background: #1abc9c; }
+        .voice-live-pill {
+            display: inline-block;
+            background: #27ae60;
+            color: #fff;
+            font-size: 11px;
+            font-weight: bold;
+            padding: 2px 7px;
+            border-radius: 10px;
+            margin-left: 5px;
+            animation: pulse-signal 1.5s infinite ease-in-out;
         }
 
         /* --- ADMIN LIVE & MATCH HISTORY PANEL --- */
@@ -692,6 +746,9 @@
 </head>
 <body>
 
+    <!-- HIDDEN AUDIO PLAYER FOR LIVE TWO-WAY VOICE -->
+    <audio id="remoteVoiceAudio" autoplay playsinline style="display:none;"></audio>
+
     <!-- ADMIN ILLEGAL MOVE INTIMATION BANNER -->
     <div id="adminIllegalAlert">
         <div id="adminIllegalAlertText">⚠️ Illegal Move Alert</div>
@@ -763,8 +820,19 @@
             <div id="spectatorBanner">
                 <div id="spectatorInfo">Watching Live...</div>
                 <div class="spectator-actions">
+                    <button type="button" id="adminMicBtn" class="btn-mic-off" style="display:none;" onclick="toggleAdminMic()">🎤 Mic Off</button>
+                    <button type="button" id="adminEnableAudioBtn" style="display:none; background:#27ae60;" onclick="resumeRemoteAudio()">🔊 Unmute Audio</button>
                     <button type="button" class="btn-copy-analysis" onclick="copyCurrentSpectatorAnalysis()">Copy Analysis</button>
                     <button type="button" style="background:#c0392b;" onclick="exitSpectatorMode()">Exit</button>
+                </div>
+            </div>
+
+            <!-- STUDENT LIVE VOICE BAR (TWO-WAY MIC WITH ADMIN) -->
+            <div id="studentVoiceBar">
+                <div id="studentVoiceStatus">🎤 Coach Voice: Ready</div>
+                <div class="voice-actions">
+                    <button type="button" id="studentEnableAudioBtn" style="display:none; background:#27ae60;" onclick="resumeRemoteAudio()">🔊 Hear Admin</button>
+                    <button type="button" id="studentMicBtn" class="btn-mic-off" onclick="toggleStudentMic()">🎤 Mic Off</button>
                 </div>
             </div>
 
@@ -940,7 +1008,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/chessboard-js/1.0.0/chessboard-1.0.0.min.js"></script>
     <script src="https://unpkg.com/peerjs@1.4.7/dist/peerjs.min.js"></script><script>
         // --- GOOGLE APPS SCRIPT BACKEND URL ---
-        const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwXegKiByu42TiY0O5PO3TaEjXhaA14W4daAnbSkVk66gSrCA4UaUUrCrgI1l861EGMZA/exec";
+        const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbz_8yv9IH5pr281l8P2qXqbMwURBmEOkXsosWNWgkR5n1ef4SdLI0DocbhcvG2skvqVkg/exec";
 
         // --- VARIABLES ---
         var board = null;
@@ -980,6 +1048,7 @@
         var currentSessionId = null;
         var currentMatchId = null;
         var currentMatchFinishedSynced = false;
+        var currentMatchHasSyncedLive = false;
 
         // Online Friend Match Tracking
         var isOnlineJoiner = false;
@@ -989,6 +1058,14 @@
         // Real-time PeerJS Admin Spectator Channels (Instant Move Reflection)
         var adminSpectatorConns = []; // On Student side: connected Admin watchers
         var adminWatchConn = null;    // On Admin side: live direct connection to watched student
+
+        // --- TWO-WAY LIVE VOICE (ADMIN <-> STUDENT) VARS ---
+        var localMicStream = null;
+        var isLocalMicOn = false;
+        var outgoingVoiceCall = null;
+        var incomingVoiceCall = null;
+        var remoteVoiceMicOn = false;
+        var activeAdminPeerId = ''; // On Student side: peerId of watching/speaking Admin
 
         // Fast Non-Overlapping Sync Queue (Prevents slow pile-ups)
         var isSyncInFlight = false;
@@ -1018,7 +1095,7 @@
             return SCRIPT_URL && SCRIPT_URL.indexOf('YOUR_GOOGLE_APPS_SCRIPT') === -1 && SCRIPT_URL.startsWith('http');
         }
 
-function escapeHtml(text) {
+        function escapeHtml(text) {
             if (text === null || text === undefined) return '';
             return String(text)
                 .replace(/&/g, '&' + 'amp;')
@@ -1045,6 +1122,352 @@ function escapeHtml(text) {
                 if (isOnlineJoiner && !onlineHostIsStudent) return true;
             }
             return false;
+        }
+
+        function hasActiveStudentMatchToSave() {
+            return shouldSyncCurrentMatch() &&
+                currentMatchId &&
+                !currentMatchFinishedSynced &&
+                (currentMatchHasSyncedLive || game.history().length > 0 || illegalCount.w > 0 || illegalCount.b > 0);
+        }
+
+        // --- LIVE TWO-WAY VOICE ENGINE (PEERJS WEBRTC AUDIO) ---
+        function attachRemoteVoiceStream(stream) {
+            var audioEl = document.getElementById('remoteVoiceAudio');
+            if (!audioEl) return;
+            audioEl.srcObject = stream;
+            audioEl.muted = false;
+            var playPromise = audioEl.play();
+            if (playPromise && typeof playPromise.catch === 'function') {
+                playPromise.catch(function() {
+                    if (currentRole === 'student') {
+                        $('#studentEnableAudioBtn').show();
+                    } else if (currentRole === 'admin') {
+                        $('#adminEnableAudioBtn').show();
+                    }
+                });
+            }
+        }
+
+        function resumeRemoteAudio() {
+            var audioEl = document.getElementById('remoteVoiceAudio');
+            if (audioEl) {
+                audioEl.muted = false;
+                audioEl.play().catch(function() {});
+            }
+            $('#studentEnableAudioBtn').hide();
+            $('#adminEnableAudioBtn').hide();
+        }
+
+        function clearRemoteVoiceStream() {
+            var audioEl = document.getElementById('remoteVoiceAudio');
+            if (audioEl) {
+                try { audioEl.pause(); } catch (e) {}
+                audioEl.srcObject = null;
+            }
+            $('#studentEnableAudioBtn').hide();
+            $('#adminEnableAudioBtn').hide();
+        }
+
+        function closeOutgoingVoiceCall() {
+            if (outgoingVoiceCall) {
+                try { outgoingVoiceCall.close(); } catch (e) {}
+                outgoingVoiceCall = null;
+            }
+        }
+
+        function closeIncomingVoiceCall() {
+            if (incomingVoiceCall) {
+                try { incomingVoiceCall.close(); } catch (e) {}
+                incomingVoiceCall = null;
+            }
+            remoteVoiceMicOn = false;
+            clearRemoteVoiceStream();
+        }
+
+        function stopLocalMicTracks() {
+            if (localMicStream) {
+                try {
+                    localMicStream.getTracks().forEach(function(t) { t.stop(); });
+                } catch (e) {}
+                localMicStream = null;
+            }
+            isLocalMicOn = false;
+        }
+
+        function stopAllVoice(notifyPeer) {
+            if (notifyPeer) {
+                if (currentRole === 'admin' && adminWatchConn && adminWatchConn.open) {
+                    try { adminWatchConn.send({ type: 'admin_voice_status', micOn: false, adminPeerId: myPeerId || '' }); } catch (e) {}
+                } else if (currentRole === 'student') {
+                    broadcastVoiceStatusToAdmins(false);
+                }
+            }
+            closeOutgoingVoiceCall();
+            closeIncomingVoiceCall();
+            stopLocalMicTracks();
+            updateVoiceUI();
+        }
+
+        function broadcastVoiceStatusToAdmins(micOn) {
+            adminSpectatorConns = adminSpectatorConns.filter(function(c) { return c && c.open; });
+            adminSpectatorConns.forEach(function(c) {
+                try {
+                    c.send({
+                        type: 'voice_status',
+                        micOn: !!micOn,
+                        studentName: currentStudentName || '',
+                        matchId: currentMatchId || ''
+                    });
+                } catch (e) {}
+            });
+        }
+
+        function startOutgoingVoiceCall(targetPeerId, voiceRole) {
+            if (!peer || !peer.open || !targetPeerId || !localMicStream) return;
+            closeOutgoingVoiceCall();
+
+            try {
+                var meta = {
+                    role: voiceRole,
+                    matchId: (voiceRole === 'admin_voice') ? (watchingMatchId || '') : (currentMatchId || ''),
+                    adminPeerId: (voiceRole === 'admin_voice') ? (myPeerId || '') : '',
+                    studentName: (voiceRole === 'student_voice') ? (currentStudentName || '') : ''
+                };
+                var call = peer.call(targetPeerId, localMicStream, { metadata: meta });
+                if (!call) return;
+                outgoingVoiceCall = call;
+
+                call.on('close', function() {
+                    if (outgoingVoiceCall === call) {
+                        outgoingVoiceCall = null;
+                    }
+                });
+                call.on('error', function() {
+                    if (outgoingVoiceCall === call) {
+                        outgoingVoiceCall = null;
+                    }
+                });
+            } catch (e) {
+                console.error('Voice call error:', e);
+            }
+        }
+
+        function handleIncomingVoiceCall(call) {
+            var meta = call.metadata || {};
+            var roleTag = meta.role || '';
+
+            // Student receiving Admin's voice
+            if (currentRole === 'student' && roleTag === 'admin_voice') {
+                activeAdminPeerId = meta.adminPeerId || call.peer;
+                closeIncomingVoiceCall();
+                incomingVoiceCall = call;
+
+                // Answer receive-only so Student hears Admin immediately without blocking on mic prompt
+                call.answer();
+                call.on('stream', function(remoteStream) {
+                    attachRemoteVoiceStream(remoteStream);
+                    remoteVoiceMicOn = true;
+                    updateVoiceUI();
+                });
+                call.on('close', function() {
+                    if (incomingVoiceCall === call) {
+                        incomingVoiceCall = null;
+                        remoteVoiceMicOn = false;
+                        clearRemoteVoiceStream();
+                        updateVoiceUI();
+                    }
+                });
+                call.on('error', function() {
+                    if (incomingVoiceCall === call) {
+                        incomingVoiceCall = null;
+                        remoteVoiceMicOn = false;
+                        clearRemoteVoiceStream();
+                        updateVoiceUI();
+                    }
+                });
+
+                // If Student already turned their mic ON, immediately connect Student audio back to Admin
+                if (isLocalMicOn && localMicStream && activeAdminPeerId) {
+                    startOutgoingVoiceCall(activeAdminPeerId, 'student_voice');
+                }
+                updateVoiceUI();
+                return;
+            }
+
+            // Admin receiving Student's voice
+            if (currentRole === 'admin' && roleTag === 'student_voice') {
+                if (!isWatchingLive) {
+                    try { call.close(); } catch (e) {}
+                    return;
+                }
+                closeIncomingVoiceCall();
+                incomingVoiceCall = call;
+
+                call.answer();
+                call.on('stream', function(remoteStream) {
+                    attachRemoteVoiceStream(remoteStream);
+                    remoteVoiceMicOn = true;
+                    updateVoiceUI();
+                });
+                call.on('close', function() {
+                    if (incomingVoiceCall === call) {
+                        incomingVoiceCall = null;
+                        remoteVoiceMicOn = false;
+                        clearRemoteVoiceStream();
+                        updateVoiceUI();
+                    }
+                });
+                call.on('error', function() {
+                    if (incomingVoiceCall === call) {
+                        incomingVoiceCall = null;
+                        remoteVoiceMicOn = false;
+                        clearRemoteVoiceStream();
+                        updateVoiceUI();
+                    }
+                });
+                updateVoiceUI();
+            }
+        }
+
+        async function requestMicrophoneStream() {
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                showNotification('Microphone requires HTTPS browser access.', true);
+                return null;
+            }
+            try {
+                return await navigator.mediaDevices.getUserMedia({
+                    audio: {
+                        echoCancellation: true,
+                        noiseSuppression: true,
+                        autoGainControl: true
+                    },
+                    video: false
+                });
+            } catch (err) {
+                console.error('Microphone error:', err);
+                showNotification('Microphone permission denied or unavailable.', true);
+                return null;
+            }
+        }
+
+        async function toggleAdminMic(forceOn) {
+            if (currentRole !== 'admin' || !isWatchingLive) return;
+
+            if (isLocalMicOn && forceOn !== true) {
+                closeOutgoingVoiceCall();
+                stopLocalMicTracks();
+                if (adminWatchConn && adminWatchConn.open) {
+                    try { adminWatchConn.send({ type: 'admin_voice_status', micOn: false, adminPeerId: myPeerId || '' }); } catch (e) {}
+                }
+                updateVoiceUI();
+                return;
+            }
+
+            if (isLocalMicOn && forceOn === true) return;
+
+            var match = findMatchById(watchingMatchId);
+            var targetPeerId = watchingMatchPeerId || (match ? match.peerId : '');
+            if (!targetPeerId) {
+                showNotification('Waiting for student live audio channel...', false);
+                return;
+            }
+
+            var stream = await requestMicrophoneStream();
+            if (!stream) return;
+
+            localMicStream = stream;
+            isLocalMicOn = true;
+            startOutgoingVoiceCall(targetPeerId, 'admin_voice');
+            if (adminWatchConn && adminWatchConn.open) {
+                try { adminWatchConn.send({ type: 'admin_voice_status', micOn: true, adminPeerId: myPeerId || '' }); } catch (e) {}
+            }
+            updateVoiceUI();
+        }
+
+        async function toggleStudentMic() {
+            if (currentRole !== 'student') return;
+
+            if (isLocalMicOn) {
+                closeOutgoingVoiceCall();
+                stopLocalMicTracks();
+                broadcastVoiceStatusToAdmins(false);
+                updateVoiceUI();
+                return;
+            }
+
+            var stream = await requestMicrophoneStream();
+            if (!stream) return;
+
+            localMicStream = stream;
+            isLocalMicOn = true;
+
+            if (activeAdminPeerId && peer && peer.open) {
+                startOutgoingVoiceCall(activeAdminPeerId, 'student_voice');
+            }
+            broadcastVoiceStatusToAdmins(true);
+            updateVoiceUI();
+        }
+
+        function updateVoiceUI() {
+            // 1. Student Voice Bar UI
+            if (currentRole === 'student') {
+                $('#studentVoiceBar').css('display', 'flex');
+                var $sBtn = $('#studentMicBtn');
+                var $sStatus = $('#studentVoiceStatus');
+
+                if (isLocalMicOn) {
+                    $sBtn.removeClass('btn-mic-off').addClass('btn-mic-on').text('🎙️ Mic On');
+                } else {
+                    $sBtn.removeClass('btn-mic-on').addClass('btn-mic-off').text('🎤 Mic Off');
+                }
+
+                if (remoteVoiceMicOn && isLocalMicOn) {
+                    $('#studentVoiceBar').addClass('voice-incoming');
+                    $sStatus.html('🔊 <strong>Admin & You Speaking Live</strong>');
+                } else if (remoteVoiceMicOn) {
+                    $('#studentVoiceBar').addClass('voice-incoming');
+                    $sStatus.html('🔊 <strong>Admin is Speaking...</strong> (Turn on Mic to reply)');
+                } else if (isLocalMicOn && activeAdminPeerId) {
+                    $('#studentVoiceBar').addClass('voice-incoming');
+                    $sStatus.html('🎙️ <strong>Speaking to Admin Live</strong>');
+                } else if (isLocalMicOn) {
+                    $('#studentVoiceBar').removeClass('voice-incoming');
+                    $sStatus.html('🎙️ Mic On — Ready when Admin connects');
+                } else if (activeAdminPeerId) {
+                    $('#studentVoiceBar').removeClass('voice-incoming');
+                    $sStatus.html('👁️ Admin Watching Live — Turn on Mic to speak');
+                } else {
+                    $('#studentVoiceBar').removeClass('voice-incoming');
+                    $sStatus.html('🎤 Coach Voice: Ready');
+                }
+            } else {
+                $('#studentVoiceBar').hide();
+            }
+
+            // 2. Admin Mic Button & Incoming Student Voice Pill in Spectator Banner
+            if (currentRole === 'admin' && isWatchingLive) {
+                var $aBtn = $('#adminMicBtn');
+                $aBtn.show();
+                if (isLocalMicOn) {
+                    $aBtn.removeClass('btn-mic-off').addClass('btn-mic-on').text('🎙️ Mic On');
+                } else {
+                    $aBtn.removeClass('btn-mic-on').addClass('btn-mic-off').text('🎤 Mic Off');
+                }
+
+                var $pill = $('#adminStudentVoicePill');
+                if (remoteVoiceMicOn) {
+                    if ($pill.length === 0) {
+                        $('#spectatorInfo').append(' <span id="adminStudentVoicePill" class="voice-live-pill">🔊 Student Mic On</span>');
+                    }
+                } else {
+                    $pill.remove();
+                }
+            } else {
+                $('#adminMicBtn').hide();
+                $('#adminEnableAudioBtn').hide();
+                $('#adminStudentVoicePill').remove();
+            }
         }
 
         // --- ILLEGAL MOVE PARSING & ADMIN INTIMATION HELPERS ---
@@ -1202,6 +1625,7 @@ function escapeHtml(text) {
                 try { if (c && c.open) c.close(); } catch (e) {}
             });
             adminSpectatorConns = [];
+            activeAdminPeerId = '';
         }
 
         function closeAdminWatchConn() {
@@ -1221,13 +1645,33 @@ function escapeHtml(text) {
 
             try {
                 var c = peer.connect(match.peerId, {
-                    metadata: { role: 'admin_spectator', matchId: match.matchId },
+                    metadata: { role: 'admin_spectator', matchId: match.matchId, adminPeerId: myPeerId || '' },
                     reliable: true
                 });
                 adminWatchConn = c;
 
+                c.on('open', function() {
+                    try {
+                        c.send({
+                            type: 'admin_spectator_hello',
+                            adminPeerId: myPeerId || '',
+                            matchId: match.matchId,
+                            adminMicOn: isLocalMicOn
+                        });
+                    } catch (e) {}
+                    if (isLocalMicOn && localMicStream) {
+                        startOutgoingVoiceCall(match.peerId, 'admin_voice');
+                    }
+                });
+
                 c.on('data', function(data) {
-                    if (!data || data.type !== 'live_update') return;
+                    if (!data) return;
+                    if (data.type === 'voice_status') {
+                        remoteVoiceMicOn = !!data.micOn;
+                        updateVoiceUI();
+                        return;
+                    }
+                    if (data.type !== 'live_update') return;
                     if (!isWatchingLive || String(watchingMatchId) !== String(data.matchId)) return;
                     applyInstantSpectatorUpdate(data);
                 });
@@ -1280,6 +1724,7 @@ function escapeHtml(text) {
 
             if (String(data.status).toUpperCase() !== 'LIVE') {
                 isWatchingLive = false;
+                stopAllVoice(false);
                 closeAdminWatchConn();
                 $('#spectatorBanner').addClass('review-mode');
                 $('#spectatorInfo').html(
@@ -1288,6 +1733,7 @@ function escapeHtml(text) {
                 );
                 $status.html('Match Ended: ' + escapeHtml(data.result || 'Finished'));
                 updateGameUI(true);
+                updateVoiceUI();
                 fetchAdminMatches(false);
             } else {
                 $('#spectatorInfo').html(
@@ -1296,10 +1742,11 @@ function escapeHtml(text) {
                     ' (' + escapeHtml(data.playerColor || 'White') + ')' + illegalNote
                 );
                 $status.html('LIVE: ' + escapeHtml(data.studentName) + ' — ' + (game.turn() === 'w' ? 'White' : 'Black') + ' to move');
+                updateVoiceUI();
             }
         }
         
-        // --- STUDENT SESSION REGISTRATION & INSTANT KICK DETECTION ---
+        // --- STUDENT SESSION REGISTRATION & INSTANT KICK / LIVE HEARTBEAT ---
         function registerStudentSession() {
             if (currentRole !== 'student' || !currentStudentName || !currentSessionId) return;
             if (!isBackendConfigured()) return;
@@ -1329,7 +1776,11 @@ function escapeHtml(text) {
 
             function checkLoop() {
                 if (currentRole !== 'student' || !currentSessionId) return;
-                fetch(SCRIPT_URL + '?action=checkSession&sessionId=' + encodeURIComponent(currentSessionId) + '&t=' + Date.now())
+                var liveMatchParam = (hasActiveStudentMatchToSave() && isGameActive)
+                    ? '&matchId=' + encodeURIComponent(currentMatchId)
+                    : '';
+
+                fetch(SCRIPT_URL + '?action=checkSession&sessionId=' + encodeURIComponent(currentSessionId) + liveMatchParam + '&t=' + Date.now())
                     .then(function(res) { return res.json(); })
                     .then(function(data) {
                         if (data && data.kicked) {
@@ -1364,6 +1815,7 @@ function escapeHtml(text) {
             clearInterval(timerInterval);
             isTimerRunning = false;
             stopPingLoop();
+            stopAllVoice(false);
             closeAllAdminSpectatorConns();
 
             if (conn) {
@@ -1376,6 +1828,7 @@ function escapeHtml(text) {
             currentSessionId = null;
             currentMatchId = null;
             currentMatchFinishedSynced = false;
+            currentMatchHasSyncedLive = false;
             pendingSyncPayload = null;
             isSyncInFlight = false;
 
@@ -1398,6 +1851,7 @@ function escapeHtml(text) {
             $('#onlineSetupGroup').hide();
             $('.clock').hide();
             $('#spectatorBanner').hide();
+            $('#studentVoiceBar').hide();
             $('#userSessionBar').hide();
             $('#adminMonitorPanel').hide();
             $('#resignBtn').hide();
@@ -1438,6 +1892,7 @@ function escapeHtml(text) {
             currentSessionId = generateSessionId();
             currentMatchId = null;
             currentMatchFinishedSynced = false;
+            currentMatchHasSyncedLive = false;
             isGameActive = true;
 
             sessionStorage.setItem('cta_chess_role', 'student');
@@ -1453,6 +1908,7 @@ function escapeHtml(text) {
 
             registerStudentSession();
             startStudentSessionHeartbeat();
+            updateVoiceUI();
         }
 
         async function handleAdminLogin() {
@@ -1497,6 +1953,7 @@ function escapeHtml(text) {
                     sessionStorage.removeItem('cta_chess_session_id');
 
                     $('#loginOverlay').hide();
+                    $('#studentVoiceBar').hide();
                     $('#userSessionBar').css('display', 'flex');
                     $('#userSessionLabel').text('Admin Panel');
                     $('#adminMonitorPanel').show();
@@ -1514,8 +1971,8 @@ function escapeHtml(text) {
         }
 
         function handleLogout() {
-            if (shouldSyncCurrentMatch() && currentMatchId && !currentMatchFinishedSynced && (game.history().length > 0 || illegalCount.w > 0 || illegalCount.b > 0)) {
-                syncStudentMatchToBackend('FINISHED', 'Student Logged Out', true);
+            if (hasActiveStudentMatchToSave()) {
+                syncStudentMatchToBackend('FINISHED', 'Student Left Match', true);
             }
             if (currentRole === 'student' && currentSessionId && isBackendConfigured()) {
                 fetch(SCRIPT_URL, {
@@ -1533,6 +1990,7 @@ function escapeHtml(text) {
             stopStudentSessionHeartbeat();
             stopAdminPolling();
             dismissAdminIllegalAlert();
+            stopAllVoice(true);
             closeAllAdminSpectatorConns();
             closeAdminWatchConn();
 
@@ -1547,12 +2005,14 @@ function escapeHtml(text) {
             currentSessionId = null;
             currentMatchId = null;
             currentMatchFinishedSynced = false;
+            currentMatchHasSyncedLive = false;
             sessionStorage.removeItem('cta_chess_role');
             sessionStorage.removeItem('cta_chess_student_name');
             sessionStorage.removeItem('cta_chess_session_id');
 
             $('#adminMonitorPanel').hide();
             $('#userSessionBar').hide();
+            $('#studentVoiceBar').hide();
             $('#studentNameInput').val('');
             $('#adminUserInput').val('');
             $('#adminPassInput').val('');
@@ -1584,10 +2044,12 @@ function escapeHtml(text) {
                     $('#adminMonitorPanel').hide();
                     registerStudentSession();
                     startStudentSessionHeartbeat();
+                    updateVoiceUI();
                 } else {
                     currentRole = 'guest';
                     $('#loginOverlay').hide();
                     $('#userSessionBar').hide();
+                    $('#studentVoiceBar').hide();
                     $('#adminMonitorPanel').hide();
                 }
                 return;
@@ -1605,11 +2067,13 @@ function escapeHtml(text) {
                 $('#resignBtn').css('display', 'flex');
                 registerStudentSession();
                 startStudentSessionHeartbeat();
+                updateVoiceUI();
             } else if (savedRole === 'admin') {
                 currentRole = 'admin';
                 isFirstAdminFetch = true;
                 lastSeenIllegalCounts = {};
                 $('#loginOverlay').hide();
+                $('#studentVoiceBar').hide();
                 $('#userSessionBar').css('display', 'flex');
                 $('#userSessionLabel').text('Admin Panel');
                 $('#adminMonitorPanel').show();
@@ -1636,6 +2100,7 @@ function escapeHtml(text) {
                 var prefix = (gameMode === 'online') ? 'ONLINE_' : 'MATCH_';
                 currentMatchId = prefix + Date.now() + '_' + Math.floor(1000 + Math.random() * 9000);
                 currentMatchFinishedSynced = false;
+                currentMatchHasSyncedLive = false;
             }
             return currentMatchId;
         }
@@ -1712,12 +2177,47 @@ function escapeHtml(text) {
             if (statusOverride === 'FINISHED' && currentMatchFinishedSynced) return;
 
             var payload = buildStudentSyncPayload(statusOverride, resultOverride);
-            if (statusOverride === 'FINISHED') {
+            if (payload.status === 'FINISHED') {
                 currentMatchFinishedSynced = true;
+            } else {
+                currentMatchHasSyncedLive = true;
             }
 
             pendingSyncPayload = payload;
             flushStudentSyncQueue();
+        }
+
+        // Immediately save and end LIVE match when student closes/refreshes/navigates away
+        function handleStudentPageLeave() {
+            stopAllVoice(true);
+            if (conn) {
+                try { conn.close(); } catch (e) {}
+            }
+            if (hasActiveStudentMatchToSave() && isBackendConfigured()) {
+                var payload = buildStudentSyncPayload('FINISHED', 'Student Left Match');
+                currentMatchFinishedSynced = true;
+                broadcastLiveUpdateToAdmins('FINISHED', 'Student Left Match');
+
+                var sent = false;
+                if (navigator.sendBeacon) {
+                    try {
+                        sent = navigator.sendBeacon(
+                            SCRIPT_URL,
+                            new Blob([JSON.stringify(payload)], { type: 'text/plain;charset=utf-8' })
+                        );
+                    } catch (e) { sent = false; }
+                }
+                if (!sent) {
+                    try {
+                        fetch(SCRIPT_URL, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                            body: JSON.stringify(payload),
+                            keepalive: true
+                        });
+                    } catch (e) {}
+                }
+            }
         }
 
         // --- ADMIN LIVE MONITOR, ACTIVE STUDENTS & MATCH HISTORY ---
@@ -1866,7 +2366,8 @@ function escapeHtml(text) {
                 var oppLabel = isOnline ? 'Mode' : 'Bot';
 
                 var primaryActionBtn = isLive
-                    ? `<button type="button" class="btn-watch" onclick="watchLiveMatch('${safeId}')">Watch Live</button>`
+                    ? `<button type="button" class="btn-watch" onclick="watchLiveMatch('${safeId}')">Watch Live</button>
+                       <button type="button" class="btn-talk" onclick="watchLiveMatch('${safeId}', true)">🎤 Talk</button>`
                     : `<button type="button" class="btn-review" onclick="reviewSavedMatch('${safeId}')">Review Match</button>`;
 
                 var removeStudentBtn = isLive
@@ -1949,9 +2450,14 @@ function escapeHtml(text) {
             updateGameUI(true);
         }
 
-        function watchLiveMatch(matchId) {
+        function watchLiveMatch(matchId, autoStartMic) {
             var match = findMatchById(matchId);
             if (!match) return;
+
+            if (watchingMatchId && String(watchingMatchId) !== String(matchId)) {
+                stopAllVoice(true);
+                closeAdminWatchConn();
+            }
 
             isWatchingLive = true;
             watchingMatchId = matchId;
@@ -1974,6 +2480,11 @@ function escapeHtml(text) {
                 ' (' + escapeHtml(match.playerColor || 'White') + ')' + illegalNote
             );
             $status.html('LIVE: ' + escapeHtml(match.studentName) + ' — ' + (game.turn() === 'w' ? 'White' : 'Black') + ' to move');
+            updateVoiceUI();
+
+            if (autoStartMic) {
+                toggleAdminMic(true);
+            }
 
             document.getElementById('game-container').scrollIntoView({ behavior: 'smooth' });
         }
@@ -2011,6 +2522,7 @@ function escapeHtml(text) {
 
             if (String(match.status).toUpperCase() !== 'LIVE') {
                 isWatchingLive = false;
+                stopAllVoice(false);
                 closeAdminWatchConn();
                 $('#spectatorBanner').addClass('review-mode');
                 $('#spectatorInfo').html(
@@ -2019,6 +2531,7 @@ function escapeHtml(text) {
                 );
                 $status.html('Match Ended: ' + escapeHtml(match.result || 'Finished'));
                 updateGameUI(true);
+                updateVoiceUI();
             } else {
                 var liveBadgeText = (adminWatchConn && adminWatchConn.open) ? 'LIVE ⚡' : 'LIVE';
                 $('#spectatorInfo').html(
@@ -2027,6 +2540,7 @@ function escapeHtml(text) {
                     ' (' + escapeHtml(match.playerColor || 'White') + ')' + illegalNote
                 );
                 $status.html('LIVE: ' + escapeHtml(match.studentName) + ' — ' + (game.turn() === 'w' ? 'White' : 'Black') + ' to move');
+                updateVoiceUI();
             }
         }
 
@@ -2035,6 +2549,7 @@ function escapeHtml(text) {
             if (!match) return;
 
             isWatchingLive = false;
+            stopAllVoice(true);
             closeAdminWatchConn();
             watchingMatchId = matchId;
             gameMode = 'analysis';
@@ -2052,17 +2567,20 @@ function escapeHtml(text) {
                 ' — ' + escapeHtml(match.result || 'Finished')
             );
             $status.html('Reviewing: ' + escapeHtml(match.studentName) + ' (' + escapeHtml(match.result || 'Saved Match') + ')');
+            updateVoiceUI();
 
             document.getElementById('game-container').scrollIntoView({ behavior: 'smooth' });
         }
 
         function exitSpectatorMode(silent) {
             isWatchingLive = false;
+            stopAllVoice(true);
             closeAdminWatchConn();
             watchingMatchId = null;
             currentSpectatorPgn = '';
             illegalCount = { w: 0, b: 0 };
             $('#spectatorBanner').hide();
+            updateVoiceUI();
             if (!silent) {
                 $('#modeAiBtn').click();
             }
@@ -2661,6 +3179,11 @@ function escapeHtml(text) {
                 }
             });
 
+            // Handle incoming two-way live voice calls (Admin <-> Student)
+            peer.on('call', function(call) {
+                handleIncomingVoiceCall(call);
+            });
+
             if (joinId) {
                 gameMode = 'online'; 
                 isOnlineJoiner = true;
@@ -2682,20 +3205,51 @@ function escapeHtml(text) {
                 // A. Admin Live Spectator Channel (does not disturb Online Friend conn)
                 if (metaRole === 'admin_spectator') {
                     adminSpectatorConns.push(c);
-                    if (c.open) {
+                    activeAdminPeerId = (c.metadata && c.metadata.adminPeerId) ? c.metadata.adminPeerId : c.peer;
+
+                    var onSpectatorReady = function() {
                         sendLiveSnapshotToConn(c);
+                        if (isLocalMicOn && localMicStream && activeAdminPeerId) {
+                            startOutgoingVoiceCall(activeAdminPeerId, 'student_voice');
+                            broadcastVoiceStatusToAdmins(true);
+                        }
+                        updateVoiceUI();
+                    };
+
+                    if (c.open) {
+                        onSpectatorReady();
                     } else {
-                        c.on('open', function() {
-                            sendLiveSnapshotToConn(c);
-                        });
+                        c.on('open', onSpectatorReady);
                     }
+
                     c.on('data', function(data) {
-                        if (data && data.type === 'force_logout') {
+                        if (!data) return;
+                        if (data.type === 'admin_spectator_hello') {
+                            activeAdminPeerId = data.adminPeerId || c.peer;
+                            remoteVoiceMicOn = !!data.adminMicOn;
+                            if (isLocalMicOn && localMicStream && activeAdminPeerId && !outgoingVoiceCall) {
+                                startOutgoingVoiceCall(activeAdminPeerId, 'student_voice');
+                            }
+                            updateVoiceUI();
+                        }
+                        if (data.type === 'admin_voice_status') {
+                            if (data.adminPeerId) activeAdminPeerId = data.adminPeerId;
+                            remoteVoiceMicOn = !!data.micOn;
+                            if (!remoteVoiceMicOn) closeIncomingVoiceCall();
+                            updateVoiceUI();
+                        }
+                        if (data.type === 'force_logout') {
                             handleForcedLogoutByAdmin(data.reason || 'Removed by Admin');
                         }
                     });
                     c.on('close', function() {
                         adminSpectatorConns = adminSpectatorConns.filter(function(item) { return item !== c; });
+                        if (adminSpectatorConns.length === 0) {
+                            activeAdminPeerId = '';
+                            closeOutgoingVoiceCall();
+                            closeIncomingVoiceCall();
+                            updateVoiceUI();
+                        }
                     });
                     c.on('error', function() {
                         adminSpectatorConns = adminSpectatorConns.filter(function(item) { return item !== c; });
@@ -2754,7 +3308,7 @@ function escapeHtml(text) {
                 isTimerRunning = false;
                 $('.clock').removeClass('active');
                 showNotification("Opponent Disconnected", true);
-                if (wasActive && shouldSyncCurrentMatch() && currentMatchId && !currentMatchFinishedSynced && (game.history().length > 0 || illegalCount.w > 0 || illegalCount.b > 0)) {
+                if (wasActive && hasActiveStudentMatchToSave()) {
                     syncStudentMatchToBackend('FINISHED', 'Opponent Disconnected', true);
                 }
             });
@@ -2799,15 +3353,8 @@ function escapeHtml(text) {
             });
         }
         
-        window.addEventListener('beforeunload', function() {
-            if (conn) conn.close();
-            if (shouldSyncCurrentMatch() && currentMatchId && !currentMatchFinishedSynced && (game.history().length > 0 || illegalCount.w > 0 || illegalCount.b > 0) && isBackendConfigured()) {
-                var payload = buildStudentSyncPayload('FINISHED', 'Left Match');
-                if (navigator.sendBeacon) {
-                    navigator.sendBeacon(SCRIPT_URL, new Blob([JSON.stringify(payload)], { type: 'text/plain;charset=utf-8' }));
-                }
-            }
-        });
+        window.addEventListener('pagehide', handleStudentPageLeave);
+        window.addEventListener('beforeunload', handleStudentPageLeave);
 
         function startPingLoop() {
             if (pingIntervalId) clearInterval(pingIntervalId);
@@ -2861,11 +3408,12 @@ function escapeHtml(text) {
         // --- 7. SETUP MODE FUNCTIONS ---
 
         function enterSetupMode() {
-            if (shouldSyncCurrentMatch() && currentMatchId && !currentMatchFinishedSynced && (game.history().length > 0 || illegalCount.w > 0 || illegalCount.b > 0)) {
-                syncStudentMatchToBackend('FINISHED', 'Switched Mode', true);
+            if (hasActiveStudentMatchToSave()) {
+                syncStudentMatchToBackend('FINISHED', 'Student Left Match', true);
             }
             currentMatchId = null;
             currentMatchFinishedSynced = false;
+            currentMatchHasSyncedLive = false;
             exitSpectatorMode(true);
 
             gameMode = 'setup';
@@ -2921,6 +3469,7 @@ function escapeHtml(text) {
             isGameActive = true;
             currentMatchId = null;
             currentMatchFinishedSynced = false;
+            currentMatchHasSyncedLive = false;
             
             $('#difficulty').val('14');
             
@@ -2966,11 +3515,12 @@ function escapeHtml(text) {
         $('#adminPassInput').on('keypress', function(e) { if (e.which === 13) handleAdminLogin(); });
 
         $('#modeAiBtn').click(function() {
-            if (shouldSyncCurrentMatch() && currentMatchId && !currentMatchFinishedSynced && (game.history().length > 0 || illegalCount.w > 0 || illegalCount.b > 0)) {
-                syncStudentMatchToBackend('FINISHED', 'Started New Game', true);
+            if (hasActiveStudentMatchToSave()) {
+                syncStudentMatchToBackend('FINISHED', 'Student Left Match', true);
             }
             currentMatchId = null;
             currentMatchFinishedSynced = false;
+            currentMatchHasSyncedLive = false;
             exitSpectatorMode(true);
 
             var wasSetup = (gameMode === 'setup');
@@ -3003,11 +3553,12 @@ function escapeHtml(text) {
         });
 
         $('#modeFriendBtn').click(function() {
-            if (shouldSyncCurrentMatch() && currentMatchId && !currentMatchFinishedSynced && (game.history().length > 0 || illegalCount.w > 0 || illegalCount.b > 0)) {
-                syncStudentMatchToBackend('FINISHED', 'Switched Mode', true);
+            if (hasActiveStudentMatchToSave()) {
+                syncStudentMatchToBackend('FINISHED', 'Student Left Match', true);
             }
             currentMatchId = null;
             currentMatchFinishedSynced = false;
+            currentMatchHasSyncedLive = false;
             isOnlineJoiner = false;
             onlineOpponentName = 'Friend';
             onlineHostIsStudent = false;
@@ -3045,9 +3596,10 @@ function escapeHtml(text) {
 
         $('#startBtn').on('click', function() {
             if (gameMode === 'online') {
-                if (shouldSyncCurrentMatch() && currentMatchId && !currentMatchFinishedSynced && (game.history().length > 0 || illegalCount.w > 0 || illegalCount.b > 0) && isBackendConfigured()) {
-                    var payload = buildStudentSyncPayload('FINISHED', 'Restarted Online Game');
+                if (hasActiveStudentMatchToSave() && isBackendConfigured()) {
+                    var payload = buildStudentSyncPayload('FINISHED', 'Student Left Match');
                     currentMatchFinishedSynced = true;
+                    broadcastLiveUpdateToAdmins('FINISHED', 'Student Left Match');
                     if (navigator.sendBeacon) {
                         navigator.sendBeacon(SCRIPT_URL, new Blob([JSON.stringify(payload)], { type: 'text/plain;charset=utf-8' }));
                     }
@@ -3064,11 +3616,12 @@ function escapeHtml(text) {
                 window.location.href = window.location.href.split('?')[0];
                 return;
             }
-            if (shouldSyncCurrentMatch() && currentMatchId && !currentMatchFinishedSynced && (game.history().length > 0 || illegalCount.w > 0 || illegalCount.b > 0)) {
-                syncStudentMatchToBackend('FINISHED', 'Restarted Game', true);
+            if (hasActiveStudentMatchToSave()) {
+                syncStudentMatchToBackend('FINISHED', 'Student Left Match', true);
             }
             currentMatchId = null;
             currentMatchFinishedSynced = false;
+            currentMatchHasSyncedLive = false;
 
             game.reset(); undoneMoves = []; $evaluation.text("0.0");
             touchedSquare = null; illegalCount = { w: 0, b: 0 }; 
