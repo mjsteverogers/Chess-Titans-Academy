@@ -912,9 +912,7 @@
                 totalOverallStudents: overallList.length,
                 myBranchRank: myBranchEntry ? myBranchEntry.rank : null,
                 myBranchEntry: myBranchEntry,
-                branchTop5: branchList.slice(0, 5),
-                totalBranchStudents: branchList.length,
-                branchList: branchList
+                totalBranchStudents: branchList.length
             };
         }
 
@@ -959,7 +957,6 @@
         window.hasShownRankNotification = false;
         window.blindfoldBotTab = null;
         window.studentAttendanceRecords = [];
-        window.studentCalendarDate = new Date();
 
         // --- DATA MANAGEMENT ---
         async function fetchUsers() { try { return await (await fetch(`${API_URL}?action=getUsers&t=${Date.now()}`)).json(); } catch (e) { return null; } }
@@ -1002,7 +999,9 @@
             } catch (error) {
                 return { success: false, message: error.message };
             }
-        }// --- PUZZLE TEST TOP 15 RANKINGS & ANALYSIS MODAL (ON STUDENT PORTAL) ---
+        }
+
+        // --- PUZZLE TEST TOP 15 RANKINGS & ANALYSIS MODAL (ON STUDENT PORTAL) ---
         window.openPuzzleTestRankModal = function(initialTab = 'rank') {
             const user = window.currentUser;
             if (!user) return;
@@ -1454,9 +1453,7 @@
                     }
                 }, 1000);
             }
-        };
-
-        // --- 3D LEARN BOARD RANK LOGIN NOTIFICATION ---
+        };// --- 3D LEARN BOARD RANK LOGIN NOTIFICATION ---
         window.closeLearnBoardRankNotification = function() {
             const overlay = document.getElementById('rank3dNotification');
             if (!overlay) return;
@@ -1484,7 +1481,6 @@
             const overallRankStr = overallRank ? `#${overallRank}` : 'N/A';
             const branchRankStr = branchRank ? `#${branchRank}` : 'N/A';
             const studentNameSafe = escapeHtml(user.username || 'Student');
-            const branchNameSafe = escapeHtml(summary.myBranch || 'Branch');
             const numSizeClass = overallRankStr.length >= 4 ? 'text-4xl md:text-5xl' : 'text-5xl md:text-6xl';
 
             const glitters = [
@@ -1663,9 +1659,9 @@
                                             <div class="rank3d-stat-sub">Academy Rank</div>
                                         </div>
                                         <div class="rank3d-stat-chip">
-                                            <div class="rank3d-stat-label"><i class="fas fa-map-marker-alt mr-0.5 text-brand-500"></i> Branch Rank</div>
+                                            <div class="rank3d-stat-label"><i class="fas fa-medal mr-0.5 text-brand-500"></i> Branch Rank</div>
                                             <div class="rank3d-stat-val">${branchRankStr}</div>
-                                            <div class="rank3d-stat-sub" title="${branchNameSafe}">${branchNameSafe}</div>
+                                            <div class="rank3d-stat-sub">Your Branch</div>
                                         </div>
                                     </div>
                                 </div>
@@ -1728,36 +1724,16 @@
         };
 
         // --- LEARN BOARD MODAL CONTROLLER ---
-        window.openLearnBoardModal = function(initialTab = 'branch') {
+        window.openLearnBoardModal = function() {
             if (!window.currentUser || !isStudentEligibleForLearnBoard(window.currentUser)) {
                 showToast('Learn Board is only available for active paid students.', 'error');
                 return;
             }
             logUserAction(window.currentUser.username, 'View Learn Board', 'Opened Learn Board Rank');
-            window.renderLearnBoardModal(initialTab);
+            window.renderLearnBoardModal();
         };
 
-        window.switchLearnBoardTab = function(tab) {
-            const branchBtn = document.getElementById('lbTabBranchBtn');
-            const overallBtn = document.getElementById('lbTabOverallBtn');
-            const branchPanel = document.getElementById('lbPanelBranch');
-            const overallPanel = document.getElementById('lbPanelOverall');
-            if (!branchBtn || !overallBtn || !branchPanel || !overallPanel) return;
-
-            if (tab === 'overall') {
-                overallBtn.className = 'flex-1 py-2.5 px-4 rounded-lg text-xs md:text-sm font-bold bg-brand-600 text-white shadow-sm transition-all';
-                branchBtn.className = 'flex-1 py-2.5 px-4 rounded-lg text-xs md:text-sm font-bold text-slate-600 hover:bg-slate-100 transition-all';
-                branchPanel.classList.add('hidden');
-                overallPanel.classList.remove('hidden');
-            } else {
-                branchBtn.className = 'flex-1 py-2.5 px-4 rounded-lg text-xs md:text-sm font-bold bg-brand-600 text-white shadow-sm transition-all';
-                overallBtn.className = 'flex-1 py-2.5 px-4 rounded-lg text-xs md:text-sm font-bold text-slate-600 hover:bg-slate-100 transition-all';
-                overallPanel.classList.add('hidden');
-                branchPanel.classList.remove('hidden');
-            }
-        };
-
-        window.renderLearnBoardModal = function(initialTab = 'branch') {
+        window.renderLearnBoardModal = function() {
             const summary = window.cachedLearnBoardSummary;
             const user = window.currentUser;
             if (!summary || !user) return;
@@ -1780,14 +1756,14 @@
                 return `<span class="inline-flex items-center justify-center w-7 h-7 rounded-full bg-slate-50 text-slate-600 font-bold text-xs border border-slate-200">#${rank}</span>`;
             };
 
-            const branchTop5 = summary.branchTop5 || [];
-            const isMeInBranchTop5 = branchTop5.some(entry => String(entry.username || '').trim().toLowerCase() === currentKey);
+            const overallTop5 = summary.overallTop5 || [];
+            const isMeInTop5 = overallTop5.some(entry => String(entry.username || '').trim().toLowerCase() === currentKey);
 
-            let branchRowsHtml = '';
-            if (branchTop5.length === 0) {
-                branchRowsHtml = `<tr><td colspan="4" class="px-4 py-8 text-center text-slate-400 italic text-xs md:text-sm">${summary.myBranch ? 'No ranked paid students found in your branch yet.' : 'No branch assigned to your account yet. Please contact admin.'}</td></tr>`;
+            let overallRowsHtml = '';
+            if (overallTop5.length === 0) {
+                overallRowsHtml = `<tr><td colspan="4" class="px-4 py-8 text-center text-slate-400 italic text-xs md:text-sm">No overall CTA rankings available yet.</td></tr>`;
             } else {
-                branchRowsHtml = branchTop5.map(entry => {
+                overallRowsHtml = overallTop5.map(entry => {
                     const isMe = String(entry.username || '').trim().toLowerCase() === currentKey;
                     return `
                         <tr class="${isMe ? 'bg-brand-50 border-l-4 border-l-brand-600 font-bold' : 'hover:bg-slate-50'} transition-colors">
@@ -1804,55 +1780,10 @@
                     `;
                 }).join('');
 
-                if (!isMeInBranchTop5 && summary.myBranchEntry) {
-                    branchRowsHtml += `
-                        <tr class="bg-slate-50/80">
-                            <td colspan="4" class="px-4 py-1.5 text-center text-[10px] font-bold tracking-widest text-slate-400 uppercase">Your Branch Position</td>
-                        </tr>
-                        <tr class="bg-brand-50 border-l-4 border-l-brand-600 font-bold transition-colors">
-                            <td class="px-4 py-3 whitespace-nowrap">${renderRankBadge(summary.myBranchEntry.rank)}</td>
-                            <td class="px-4 py-3 text-slate-800">
-                                <div class="flex items-center gap-2">
-                                    <span>${escapeHtml(summary.myBranchEntry.username)}</span>
-                                    <span class="bg-brand-600 text-white text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider">You</span>
-                                </div>
-                            </td>
-                            <td class="px-4 py-3 text-xs text-slate-600">${escapeHtml(summary.myBranchEntry.level)}</td>
-                            <td class="px-4 py-3 text-right font-bold text-brand-600">${summary.myBranchEntry.points} pts</td>
-                        </tr>
-                    `;
-                }
-            }
-
-            const overallTop5 = summary.overallTop5 || [];
-            const isMeInTop5 = overallTop5.some(entry => String(entry.username || '').trim().toLowerCase() === currentKey);
-
-            let overallRowsHtml = '';
-            if (overallTop5.length === 0) {
-                overallRowsHtml = `<tr><td colspan="3" class="px-4 py-8 text-center text-slate-400 italic text-xs md:text-sm">No overall CTA rankings available yet.</td></tr>`;
-            } else {
-                overallRowsHtml = overallTop5.map(entry => {
-                    const isMe = String(entry.username || '').trim().toLowerCase() === currentKey;
-                    return `
-                        <tr class="${isMe ? 'bg-brand-50 border-l-4 border-l-brand-600 font-bold' : 'hover:bg-slate-50'} transition-colors">
-                            <td class="px-4 py-3 whitespace-nowrap">${renderRankBadge(entry.rank)}</td>
-                            <td class="px-4 py-3 text-slate-800">
-                                <div class="flex items-center gap-2">
-                                    <span>${escapeHtml(entry.username)}</span>
-                                    ${isMe ? `<span class="bg-brand-600 text-white text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider">You</span>` : ''}
-                                </div>
-                            </td>
-                            <td class="px-4 py-3 text-xs text-slate-600">
-                                <span class="inline-flex items-center gap-1"><i class="fas fa-map-marker-alt text-brand-500 text-[10px]"></i> ${escapeHtml(entry.branch || 'N/A')}</span>
-                            </td>
-                        </tr>
-                    `;
-                }).join('');
-
                 if (!isMeInTop5 && summary.myOverallEntry) {
                     overallRowsHtml += `
                         <tr class="bg-slate-50/80">
-                            <td colspan="3" class="px-4 py-1.5 text-center text-[10px] font-bold tracking-widest text-slate-400 uppercase">Your Overall CTA Position</td>
+                            <td colspan="4" class="px-4 py-1.5 text-center text-[10px] font-bold tracking-widest text-slate-400 uppercase">Your Overall CTA Position</td>
                         </tr>
                         <tr class="bg-brand-50 border-l-4 border-l-brand-600 font-bold transition-colors">
                             <td class="px-4 py-3 whitespace-nowrap">${renderRankBadge(summary.myOverallEntry.rank)}</td>
@@ -1862,9 +1793,8 @@
                                     <span class="bg-brand-600 text-white text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider">You</span>
                                 </div>
                             </td>
-                            <td class="px-4 py-3 text-xs text-slate-700">
-                                <span class="inline-flex items-center gap-1"><i class="fas fa-map-marker-alt text-brand-500 text-[10px]"></i> ${escapeHtml(summary.myOverallEntry.branch || 'N/A')}</span>
-                            </td>
+                            <td class="px-4 py-3 text-xs text-slate-600">${escapeHtml(summary.myOverallEntry.level)}</td>
+                            <td class="px-4 py-3 text-right font-bold text-brand-600">${summary.myOverallEntry.points} pts</td>
                         </tr>
                     `;
                 }
@@ -1878,70 +1808,14 @@
                                 <div class="w-9 h-9 rounded-lg bg-white/20 flex items-center justify-center"><i class="fas fa-trophy text-yellow-300 text-lg"></i></div>
                                 <div>
                                     <h3 class="font-bold text-base md:text-lg leading-tight">Learn Board Rank</h3>
-                                    <p class="text-[11px] text-brand-100">${escapeHtml(summary.myBranch || 'No Branch Assigned')} • ${summary.myPoints} Points</p>
+                                    <p class="text-[11px] text-brand-100">Overall CTA ${summary.myOverallRank ? '#' + summary.myOverallRank : 'N/A'} • Branch ${summary.myBranchRank ? '#' + summary.myBranchRank : 'N/A'} • ${summary.myPoints} Points</p>
                                 </div>
                             </div>
                             <button onclick="document.getElementById('learnBoardModal').remove()" class="text-brand-100 hover:text-white p-1"><i class="fas fa-times text-xl"></i></button>
                         </div>
 
-                        <div class="p-4 border-b border-slate-100 bg-slate-50 flex-shrink-0">
-                            <div class="flex gap-2 bg-white p-1 rounded-xl border border-slate-200">
-                                <button type="button" id="lbTabBranchBtn" onclick="switchLearnBoardTab('branch')" class="flex-1 py-2.5 px-4 rounded-lg text-xs md:text-sm font-bold bg-brand-600 text-white shadow-sm transition-all">
-                                    <i class="fas fa-map-marker-alt mr-1.5"></i> Branch Rank (${summary.myBranchRank ? '#' + summary.myBranchRank : '-'})
-                                </button>
-                                <button type="button" id="lbTabOverallBtn" onclick="switchLearnBoardTab('overall')" class="flex-1 py-2.5 px-4 rounded-lg text-xs md:text-sm font-bold text-slate-600 hover:bg-slate-100 transition-all">
-                                    <i class="fas fa-globe mr-1.5"></i> Overall CTA Rank (${summary.myOverallRank ? '#' + summary.myOverallRank : '-'})
-                                </button>
-                            </div>
-                        </div>
-
                         <div class="p-4 md:p-6 overflow-y-auto flex-grow">
-                            <div id="lbPanelBranch">
-                                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4 bg-orange-50/70 border border-orange-100 rounded-xl p-3.5">
-                                    <div>
-                                        <div class="text-[10px] font-bold uppercase tracking-wider text-brand-600">Your Branch</div>
-                                        <div class="font-bold text-slate-800 text-sm md:text-base flex items-center gap-1.5 mt-0.5">
-                                            <i class="fas fa-map-marker-alt text-brand-500"></i> ${escapeHtml(summary.myBranch || 'Branch Not Assigned')}
-                                        </div>
-                                    </div>
-                                    <div class="flex items-center gap-3">
-                                        <div class="bg-white px-3 py-1.5 rounded-lg border border-orange-200 text-center">
-                                            <div class="text-[10px] uppercase font-bold text-slate-400">Your Rank</div>
-                                            <div class="font-bold text-brand-600 text-base">${summary.myBranchRank ? '#' + summary.myBranchRank : 'N/A'}</div>
-                                        </div>
-                                        <div class="bg-white px-3 py-1.5 rounded-lg border border-orange-200 text-center">
-                                            <div class="text-[10px] uppercase font-bold text-slate-400">Your Points</div>
-                                            <div class="font-bold text-slate-800 text-base">${summary.myPoints}</div>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                <div class="border border-slate-200 rounded-xl overflow-hidden">
-                                    <div class="bg-orange-50/70 px-4 py-2.5 border-b border-orange-100 flex items-center justify-between">
-                                        <div class="font-bold text-slate-800 text-xs md:text-sm flex items-center gap-2">
-                                            <i class="fas fa-trophy text-yellow-500"></i> Top 5 Branch Leaders
-                                        </div>
-                                        <span class="text-[10px] font-bold uppercase tracking-wider bg-brand-100 text-brand-700 px-2 py-0.5 rounded-full">Top 5 Leading</span>
-                                    </div>
-                                    <div class="overflow-x-auto max-h-80">
-                                        <table class="w-full text-left text-xs md:text-sm text-slate-600">
-                                            <thead class="bg-slate-50 text-slate-500 font-semibold uppercase text-[10px] md:text-xs tracking-wider sticky top-0 border-b border-slate-100">
-                                                <tr>
-                                                    <th class="px-4 py-3">Rank</th>
-                                                    <th class="px-4 py-3">Student</th>
-                                                    <th class="px-4 py-3">Level</th>
-                                                    <th class="px-4 py-3 text-right">Points</th>
-                                                </tr>
-                                            </thead>
-                                            <tbody class="divide-y divide-slate-100">
-                                                ${branchRowsHtml}
-                                            </tbody>
-                                        </table>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div id="lbPanelOverall" class="hidden">
+                            <div id="lbPanelOverall">
                                 <div class="bg-gradient-to-br from-secondary-900 to-secondary-800 text-white rounded-2xl p-6 text-center shadow-lg relative overflow-hidden mb-4">
                                     <div class="absolute -right-4 -bottom-4 text-white/5 text-8xl pointer-events-none"><i class="fas fa-chess-king"></i></div>
                                     <div class="relative z-10">
@@ -1950,7 +1824,6 @@
                                         <div class="text-lg md:text-xl font-bold text-white mt-2">${escapeHtml(user.username)}</div>
                                         <div class="text-xs text-slate-300 mt-1 flex flex-wrap items-center justify-center gap-2">
                                             <span><i class="fas fa-crown text-yellow-400 mr-1"></i>${escapeHtml(user.level || '')}</span>
-                                            ${summary.myBranch ? `<span>•</span><span><i class="fas fa-map-marker-alt text-brand-500 mr-1"></i>${escapeHtml(summary.myBranch)}</span>` : ''}
                                         </div>
                                         <div class="mt-5 grid grid-cols-2 gap-3 max-w-xs mx-auto">
                                             <div class="bg-white/10 rounded-xl p-3 border border-white/10">
@@ -1978,7 +1851,8 @@
                                                 <tr>
                                                     <th class="px-4 py-3">Rank</th>
                                                     <th class="px-4 py-3">Student Name</th>
-                                                    <th class="px-4 py-3">Branch</th>
+                                                    <th class="px-4 py-3">Level</th>
+                                                    <th class="px-4 py-3 text-right">Points</th>
                                                 </tr>
                                             </thead>
                                             <tbody class="divide-y divide-slate-100">
@@ -2009,34 +1883,13 @@
             const tempDiv = document.createElement('div');
             tempDiv.innerHTML = modalHtml;
             document.getElementById('global-modals').appendChild(tempDiv.firstElementChild);
-            window.switchLearnBoardTab(initialTab);
         };
 
-        // --- STUDENT ATTENDANCE CALENDAR CONTROLLER ---
+        // --- STUDENT ATTENDANCE CALENDAR CONTROLLER (CURRENT MONTH ONLY) ---
         window.openStudentAttendanceCalendar = function() {
-            const now = new Date();
-            window.studentCalendarDate = new Date(now.getFullYear(), now.getMonth(), 1);
             window.renderStudentAttendanceCalendar();
             const modal = document.getElementById('attendanceCalendarModal');
             if (modal) modal.classList.remove('hidden');
-        };
-
-        window.changeStudentCalendarMonth = function(delta) {
-            const cur = window.studentCalendarDate || new Date();
-            window.studentCalendarDate = new Date(cur.getFullYear(), cur.getMonth() + delta, 1);
-            window.renderStudentAttendanceCalendar();
-        };
-
-        window.changeStudentCalendarYear = function(delta) {
-            const cur = window.studentCalendarDate || new Date();
-            window.studentCalendarDate = new Date(cur.getFullYear() + delta, cur.getMonth(), 1);
-            window.renderStudentAttendanceCalendar();
-        };
-
-        window.resetStudentCalendarToday = function() {
-            const now = new Date();
-            window.studentCalendarDate = new Date(now.getFullYear(), now.getMonth(), 1);
-            window.renderStudentAttendanceCalendar();
         };
 
         window.renderStudentAttendanceCalendar = function() {
@@ -2044,30 +1897,22 @@
             if (!bodyEl) return;
 
             const records = window.studentAttendanceRecords || [];
-            const viewDate = window.studentCalendarDate || new Date();
-            const viewMonth = viewDate.getMonth();
-            const viewYear = viewDate.getFullYear();
-
             const now = new Date();
-            const isCurrentMonth = viewMonth === now.getMonth() && viewYear === now.getFullYear();
+            const viewMonth = now.getMonth();
+            const viewYear = now.getFullYear();
 
-            const selectedMonthAttendance = records.filter(a => {
+            const currentMonthAttendance = records.filter(a => {
                 const d = new Date(a.date);
                 return !isNaN(d.getTime()) && d.getMonth() === viewMonth && d.getFullYear() === viewYear;
             });
 
-            const selectedYearAttendance = records.filter(a => {
-                const d = new Date(a.date);
-                return !isNaN(d.getTime()) && d.getFullYear() === viewYear;
-            });
-
             const firstDay = new Date(viewYear, viewMonth, 1).getDay();
             const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
-            const monthName = viewDate.toLocaleString('default', { month: 'long', year: 'numeric' });
-            const shortMonth = viewDate.toLocaleString('default', { month: 'short' });
+            const monthName = now.toLocaleString('default', { month: 'long', year: 'numeric' });
+            const shortMonth = now.toLocaleString('default', { month: 'short' });
 
             const attendanceByDay = {};
-            selectedMonthAttendance.forEach(a => {
+            currentMonthAttendance.forEach(a => {
                 const d = new Date(a.date);
                 const day = d.getDate();
                 attendanceByDay[day] = (attendanceByDay[day] || 0) + 1;
@@ -2107,24 +1952,9 @@
                 : `<span class="text-xs text-slate-400 italic">No attendance recorded for ${monthName}.</span>`;
 
             bodyEl.innerHTML = `
-                <div class="flex items-center justify-between mb-3">
-                    <div class="flex items-center gap-1">
-                        <button type="button" onclick="changeStudentCalendarYear(-1)" title="Previous Year" class="text-slate-400 hover:text-emerald-600 p-1.5 rounded hover:bg-slate-100 transition-colors"><i class="fas fa-angle-double-left"></i></button>
-                        <button type="button" onclick="changeStudentCalendarMonth(-1)" title="Previous Month" class="text-slate-400 hover:text-emerald-600 p-1.5 rounded hover:bg-slate-100 transition-colors"><i class="fas fa-chevron-left"></i></button>
-                    </div>
+                <div class="flex items-center justify-center mb-3">
                     <div class="text-center font-bold text-slate-700 text-base md:text-lg">${monthName}</div>
-                    <div class="flex items-center gap-1">
-                        <button type="button" onclick="changeStudentCalendarMonth(1)" title="Next Month" class="text-slate-400 hover:text-emerald-600 p-1.5 rounded hover:bg-slate-100 transition-colors"><i class="fas fa-chevron-right"></i></button>
-                        <button type="button" onclick="changeStudentCalendarYear(1)" title="Next Year" class="text-slate-400 hover:text-emerald-600 p-1.5 rounded hover:bg-slate-100 transition-colors"><i class="fas fa-angle-double-right"></i></button>
-                    </div>
                 </div>
-                ${!isCurrentMonth ? `
-                <div class="text-center mb-3">
-                    <button type="button" onclick="resetStudentCalendarToday()" class="text-[11px] font-bold text-emerald-600 hover:text-emerald-700 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1 rounded-full border border-emerald-200 transition-colors">
-                        <i class="fas fa-undo mr-1"></i> Back to Current Month
-                    </button>
-                </div>
-                ` : ''}
                 <div class="calendar-grid">
                     ${gridHtml}
                 </div>
@@ -2136,10 +1966,7 @@
                 </div>
                 <div class="mt-4 flex flex-col gap-2">
                     <div class="text-center text-sm text-slate-500 bg-slate-50 py-2 rounded-lg border border-slate-100">
-                        Classes Attended (${monthName}): <b class="text-emerald-600">${selectedMonthAttendance.length}</b>
-                    </div>
-                    <div class="text-center text-xs text-slate-400 bg-slate-50 py-1.5 rounded-lg border border-slate-100">
-                        Total Classes in ${viewYear}: <b class="text-slate-600">${selectedYearAttendance.length}</b>
+                        Classes Attended (${monthName}): <b class="text-emerald-600">${currentMonthAttendance.length}</b>
                     </div>
                 </div>
             `;
@@ -2398,7 +2225,9 @@
             };
             updateExams();
             examTimerInterval = setInterval(updateExams, 1000);
-        }// --- VIEW RENDERER ---
+        }
+
+        // --- VIEW RENDERER ---
         function renderUserHome(data) {
             const user = data.user;
             const userStatusNorm = String(user.status || '').trim().toLowerCase();
@@ -2502,34 +2331,18 @@
 
             const attendanceData = data.attendance || [];
             const myAttendance = attendanceData.filter(a => a.username === user.username && a.status !== 'pending');
-            window.studentAttendanceRecords = myAttendance;
 
             const now = new Date();
             const currentMonth = now.getMonth();
             const currentYear = now.getFullYear();
-            window.studentCalendarDate = new Date(currentYear, currentMonth, 1);
-
-            const prevMonth = currentMonth === 0 ? 11 : currentMonth - 1;
-            const prevYear = currentMonth === 0 ? currentYear - 1 : currentYear;
 
             const thisMonthAttendance = myAttendance.filter(a => {
                 const d = new Date(a.date);
                 return !isNaN(d.getTime()) && d.getMonth() === currentMonth && d.getFullYear() === currentYear;
             });
-
-            const prevMonthAttendance = myAttendance.filter(a => {
-                const d = new Date(a.date);
-                return !isNaN(d.getTime()) && d.getMonth() === prevMonth && d.getFullYear() === prevYear;
-            });
-
-            const thisYearAttendance = myAttendance.filter(a => {
-                const d = new Date(a.date);
-                return !isNaN(d.getTime()) && d.getFullYear() === currentYear;
-            });
+            window.studentAttendanceRecords = thisMonthAttendance;
 
             const attendedClassesCount = thisMonthAttendance.length;
-            const prevAttendedClassesCount = prevMonthAttendance.length;
-            const thisYearClassesCount = thisYearAttendance.length;
 
             const buildCalendar = () => {
                 return `
@@ -2691,7 +2504,7 @@
                         ` : ''}
 
                         ${isLearnBoardEligible && learnBoardSummary ? `
-                        <button type="button" onclick="openLearnBoardModal('branch')" class="block text-left bg-white p-5 md:p-6 rounded-xl border border-orange-100 shadow-sm hover:shadow-lg hover:-translate-y-1 transition-all">
+                        <button type="button" onclick="openLearnBoardModal()" class="block text-left bg-white p-5 md:p-6 rounded-xl border border-orange-100 shadow-sm hover:shadow-lg hover:-translate-y-1 transition-all">
                             <div class="flex items-center justify-between mb-4">
                                 <div class="w-24 h-11 md:w-28 md:h-12 rounded-lg bg-amber-50 border border-amber-200/80 flex items-center justify-center overflow-hidden">
                                     <svg viewBox="0 0 120 56" class="w-full h-full" aria-hidden="true">
@@ -2936,8 +2749,6 @@
                             <h3 class="font-bold text-lg flex items-center gap-2 text-slate-800 mb-1"><i class="fas fa-calendar-check text-emerald-500"></i> Monthly Attendance</h3>
                             <div class="flex flex-col gap-1 mt-2">
                                 <p class="text-sm text-slate-500">Classes This Month: <span class="font-bold text-emerald-600 text-lg mx-1">${attendedClassesCount}</span> / 8</p>
-                                <p class="text-sm text-slate-500">Classes Last Month: <span class="font-bold text-slate-600 text-md mx-1">${prevAttendedClassesCount}</span></p>
-                                <p class="text-sm text-slate-500">Classes This Year (${currentYear}): <span class="font-bold text-slate-600 text-md mx-1">${thisYearClassesCount}</span></p>
                             </div>
                         </div>
                         <button onclick="openStudentAttendanceCalendar()" class="bg-emerald-50 text-emerald-600 font-bold py-2 px-5 rounded-lg text-sm hover:bg-emerald-100 transition-colors border border-emerald-200 shadow-sm flex items-center gap-2">
