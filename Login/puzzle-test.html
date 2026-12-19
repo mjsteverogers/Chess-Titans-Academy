@@ -1,0 +1,2821 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="referrer" content="strict-origin-when-cross-origin">
+    <title>Chess Titans Academy - Puzzle Test</title>
+    <link rel="icon" href="image/logo.jpg">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: { sans: ['Outfit', 'sans-serif'], },
+                    colors: {
+                        brand: { 50: '#fff7ed', 100: '#ffedd5', 200: '#fed7aa', 500: '#f97316', 600: '#ea580c', 700: '#c2410c', 800: '#9a3412', 900: '#7c2d12', },
+                        secondary: { 900: '#1a1a1a', 800: '#262626', }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            background-color: #fff7ed;
+            background-image: linear-gradient(rgba(249, 115, 22, 0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(249, 115, 22, 0.05) 1px, transparent 1px);
+            background-size: 30px 30px;
+            height: 100vh; height: 100dvh;
+            overflow: hidden;
+        }
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(10px);
+            border: 1px solid rgba(249, 115, 22, 0.1);
+            box-shadow: 0 20px 25px -5px rgba(234, 88, 12, 0.1), 0 8px 10px -6px rgba(234, 88, 12, 0.1);
+        }
+        .fade-in { animation: fadeIn 0.35s cubic-bezier(0.4, 0, 0.2, 1); }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+        .loader {
+            border: 3px solid #f3f3f3; border-radius: 50%; border-top: 3px solid #ea580c;
+            width: 20px; height: 20px; animation: spin 1s linear infinite;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+
+        /* Zero-Scroll Auto-Maximized Chessboards (Test & Analysis) */
+        #puzzleBoardWrap, #analysisBoardWrap {
+            position: relative;
+            margin: 0 auto;
+            flex-shrink: 0;
+        }
+        #puzzleBoard, #analysisBoard {
+            width: 100%;
+            height: 100%;
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+            box-shadow: 0 12px 24px rgba(15, 23, 42, 0.18);
+            border: 4px solid #fed7aa;
+            border-radius: 8px;
+            overflow: hidden;
+        }
+        .chess-sq {
+            position: relative;
+            aspect-ratio: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: none;
+        }
+        .chess-sq.sq-light { background-color: #f0d9b5; }
+        .chess-sq.sq-dark { background-color: #b58863; }
+        .chess-sq.sq-selected { box-shadow: inset 0 0 0 4px #f97316 !important; }
+        .chess-sq.sq-last-move { box-shadow: inset 0 0 0 4px rgba(16, 185, 129, 0.8) !important; }
+        .chess-sq.sq-wrong { box-shadow: inset 0 0 0 4px rgba(239, 68, 68, 0.92) !important; }
+        .chess-sq-piece {
+            width: 88%;
+            height: 88%;
+            object-fit: contain;
+            pointer-events: none;
+            user-select: none;
+            -webkit-user-drag: none;
+        }
+        .legal-dot {
+            width: 28%;
+            height: 28%;
+            border-radius: 9999px;
+            background: rgba(234, 88, 12, 0.55);
+            pointer-events: none;
+        }
+        .legal-ring {
+            position: absolute;
+            inset: 6%;
+            border-radius: 9999px;
+            border: 4px solid rgba(234, 88, 12, 0.65);
+            pointer-events: none;
+        }
+        .sq-coord-rank {
+            position: absolute;
+            top: 2px;
+            left: 4px;
+            font-size: 10px;
+            font-weight: 700;
+            line-height: 1;
+            pointer-events: none;
+        }
+        .sq-coord-file {
+            position: absolute;
+            bottom: 2px;
+            right: 4px;
+            font-size: 10px;
+            font-weight: 700;
+            line-height: 1;
+            pointer-events: none;
+        }
+        #dragGhostPiece {
+            position: fixed;
+            pointer-events: none;
+            z-index: 99999;
+            transform: translate(-50%, -50%) scale(1.12);
+            filter: drop-shadow(0 8px 12px rgba(0, 0, 0, 0.35));
+        }
+
+        ::-webkit-scrollbar { width: 5px; height: 5px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+    </style>
+</head>
+<body class="antialiased text-slate-800 flex flex-col overflow-hidden">
+
+    <div id="toast-container" class="fixed top-4 right-4 z-[9999] flex flex-col gap-2 pointer-events-none w-full max-w-xs px-4 md:px-0 ml-auto"></div>
+
+    <div id="app" class="flex-grow flex items-center justify-center p-1.5 sm:p-2 md:p-3 w-full h-full overflow-hidden relative">
+        <div class="text-brand-600 font-bold flex flex-col items-center">
+            <div class="loader mb-2 w-8 h-8 border-4"></div>
+            Loading Puzzle Test...
+        </div>
+    </div>
+
+    <div id="global-modals"></div>
+
+    <script>
+        // --- API & ROUTE CONFIGURATION ---
+        const API_URL = 'https://script.google.com/macros/s/AKfycbwGuzFWTTIcY9OhS-XlfhBNNUcmwhpRfCmKDepsgsatXYNobV-hAu9ZIzU_8sHVzgk9XQ/exec';
+        const PIECE_IMG_BASE = 'https://chessboardjs.com/img/chesspieces/wikipedia/';
+
+        const ROUTES = {
+            login: 'index.html',
+            student: 'student.html',
+            admin: 'admin.html',
+            tieup: 'attendance.html',
+            puzzleTest: 'puzzle-test.html'
+        };
+
+        window.currentUser = null;
+        window.testSettings = {};
+        window.allUsers = [];
+        window.allocatedPuzzles = [];
+        window.allTestResults = [];
+        window.livePlayingCount = 0;
+
+        // --- TEST BOARD STATE ---
+        let puzzleGame = null;
+        let boardSquareEls = {};
+        let activeDragInfo = null;
+        let boardResizeObserver = null;
+
+        let currentIndex = 0;
+        let currentMoveStep = 0;
+        let puzzleOrientation = 'white';
+        let selectedSquare = null;
+        let lastMoveObj = null;
+        let wrongSquare = null;
+        let pendingPromotion = null;
+        let isAwaitingReply = false;
+        let replyTimer = null;
+
+        let puzzleAttempts = [];
+        let testStartTimeMs = null;
+        let testEndTimeMs = null;
+        let testWindowKey = '';
+        let testStartedAtMs = Date.now();
+        let testCountdownInterval = null;
+        let waitCountdownInterval = null;
+        let waitEndCountdownInterval = null;
+        let heartbeatInterval = null;
+        let testCompleted = false;
+        let isSubmittingResult = false;
+        let analysisFilterMode = 'all';
+        let resultTabMode = 'rank';
+
+        // --- INTERACTIVE ANALYSIS BOARD STATE ---
+        let analysisGame = null;
+        let analysisState = null;
+        let analysisSquareEls = {};
+        let analysisDragInfo = null;
+        let analysisResizeObserver = null;
+
+        function getPuzzleTestDisplayTitle() {
+            const raw = window.testSettings && window.testSettings.PuzzleTestTitle
+                ? String(window.testSettings.PuzzleTestTitle).trim()
+                : '';
+            return raw || 'Puzzle Test';
+        }
+
+        function escapeHtml(str) {
+            const amp = String.fromCharCode(38);
+            return String(str || '')
+                .replace(/&/g, amp + 'amp;')
+                .replace(/</g, amp + 'lt;')
+                .replace(/>/g, amp + 'gt;')
+                .replace(/"/g, amp + 'quot;')
+                .replace(/'/g, amp + '#39;');
+        }
+
+        function escapeJs(str) {
+            return String(str || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '\\"');
+        }
+
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            const colors = {
+                success: 'bg-emerald-600 text-white border-l-4 border-emerald-800',
+                error: 'bg-red-500 text-white border-l-4 border-red-800',
+                info: 'bg-brand-600 text-white border-l-4 border-brand-800'
+            };
+            const icons = {
+                success: '<i class="fas fa-check-circle mr-2"></i>',
+                error: '<i class="fas fa-exclamation-triangle mr-2"></i>',
+                info: '<i class="fas fa-info-circle mr-2"></i>'
+            };
+            toast.className = `${colors[type]} px-4 py-2.5 md:px-5 md:py-3 rounded shadow-2xl transform transition-all duration-300 translate-x-full pointer-events-auto flex items-center font-medium text-xs md:text-sm`;
+            toast.innerHTML = `${icons[type]} <span>${message}</span>`;
+            container.appendChild(toast);
+            requestAnimationFrame(() => toast.classList.remove('translate-x-full'));
+            setTimeout(() => {
+                toast.classList.add('translate-x-full', 'opacity-0');
+                setTimeout(() => toast.remove(), 300);
+            }, 2600);
+        }
+
+        // --- API CALLS ---
+        async function fetchUsers() { try { return await (await fetch(`${API_URL}?action=getUsers&t=${Date.now()}`)).json(); } catch (e) { return null; } }
+        async function fetchSettings() { try { return await (await fetch(`${API_URL}?action=getSettings&t=${Date.now()}`)).json(); } catch (e) { return {}; } }
+        async function fetchPuzzles() { try { return await (await fetch(`${API_URL}?action=getPuzzles&t=${Date.now()}`)).json(); } catch (e) { return []; } }
+        async function fetchPuzzleTestResults() { try { return await (await fetch(`${API_URL}?action=getPuzzleTestResults&t=${Date.now()}`)).json(); } catch (e) { return []; } }
+        async function fetchLivePuzzlePlayers() {
+            try {
+                const url = `${API_URL}?action=getLivePuzzlePlayers&testWindowKey=${encodeURIComponent(testWindowKey)}&t=${Date.now()}`;
+                return await (await fetch(url)).json();
+            } catch (e) {
+                return { count: 0, students: [] };
+            }
+        }
+
+        async function sendPostRequest(data) {
+            try {
+                const response = await fetch(API_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                    body: JSON.stringify(data)
+                });
+                const text = await response.text();
+                try { return JSON.parse(text); } catch (err) { return { success: false, message: 'Invalid server response' }; }
+            } catch (e) {
+                return { success: false, message: e.message };
+            }
+        }
+
+        async function submitPuzzleTestResultAPI(payload) {
+            return await sendPostRequest({ action: 'submitPuzzleTestResult', data: payload });
+        }
+
+        async function logActivityAPI(username, action, details) {
+            sendPostRequest({ action: 'logActivity', data: { username, action, details } }).catch(() => {});
+        }
+
+        // --- LIVE PLAYING HEARTBEAT ---
+        function updateLiveCountUI(count) {
+            const safeCount = Math.max(0, Number(count) || 0);
+            window.livePlayingCount = safeCount;
+            document.querySelectorAll('.live-playing-count').forEach(el => {
+                el.textContent = String(safeCount);
+            });
+        }
+
+        async function sendLiveHeartbeat(status = 'playing') {
+            if (!window.currentUser) return;
+            if (status === 'playing') {
+                const res = await sendPostRequest({
+                    action: 'puzzleTestHeartbeat',
+                    username: window.currentUser.username,
+                    testWindowKey: testWindowKey,
+                    status: 'playing'
+                });
+                if (res && res.success && res.count !== undefined) {
+                    updateLiveCountUI(res.count);
+                }
+            } else {
+                const res = await fetchLivePuzzlePlayers();
+                if (res && res.count !== undefined) {
+                    updateLiveCountUI(res.count);
+                }
+            }
+        }
+
+        function startLivePresenceTracking(mode = 'playing') {
+            stopLivePresenceTracking();
+            sendLiveHeartbeat(mode);
+            heartbeatInterval = setInterval(() => {
+                if (document.hidden) return;
+                sendLiveHeartbeat(mode);
+            }, 15000);
+        }
+
+        function stopLivePresenceTracking() {
+            if (heartbeatInterval) {
+                clearInterval(heartbeatInterval);
+                heartbeatInterval = null;
+            }
+        }
+
+        function notifyPlayerLeft() {
+            if (!window.currentUser) return;
+            const payload = JSON.stringify({
+                action: 'puzzleTestHeartbeat',
+                username: window.currentUser.username,
+                testWindowKey: testWindowKey,
+                status: 'left'
+            });
+            try {
+                if (navigator.sendBeacon) {
+                    navigator.sendBeacon(API_URL, new Blob([payload], { type: 'text/plain;charset=utf-8' }));
+                } else {
+                    fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: payload, keepalive: true }).catch(() => {});
+                }
+            } catch (e) {}
+        }
+
+        window.addEventListener('beforeunload', notifyPlayerLeft);
+
+        // --- ACCESS CHECK ---
+        function shouldAccessPuzzleTest(user, settings) {
+            if (!user || !settings) return false;
+            const enabled = String(settings.PuzzleTestEnabled || '').trim().toLowerCase() === 'true';
+            if (!enabled) return false;
+
+            const statusNorm = String(user.status || '').trim().toLowerCase();
+            const levelNorm = String(user.level || '').trim().toLowerCase();
+            const roleNorm = String(user.role || '').trim().toLowerCase();
+            if (roleNorm === 'admin' || statusNorm === 'tieup' || statusNorm === 'tieup_blocked') return false;
+
+            const isPaid = statusNorm === 'approved' && levelNorm !== '' && levelNorm !== 'unranked' && levelNorm !== 'initial';
+            const audience = String(settings.PuzzleTestAudience || 'all').trim().toLowerCase();
+
+            if (audience === 'paid' && !isPaid) return false;
+            if (audience === 'unpaid' && isPaid) return false;
+
+            const selectionMode = String(settings.PuzzleTestSelectionMode || 'all').trim().toLowerCase();
+            if (selectionMode === 'all') return true;
+
+            let selectedList = [];
+            try {
+                const parsed = JSON.parse(settings.PuzzleTestSelectedStudents || '[]');
+                if (Array.isArray(parsed)) selectedList = parsed;
+            } catch (e) {
+                selectedList = String(settings.PuzzleTestSelectedStudents || '').split(',').map(s => s.trim()).filter(Boolean);
+            }
+
+            const myName = String(user.username || '').trim().toLowerCase();
+            return selectedList.some(name => String(name || '').trim().toLowerCase() === myName);
+        }
+
+        // --- FEN NORMALIZER & CHESS-AWARE PARSER ---
+        function normalizeFen(fenStr) {
+            const raw = String(fenStr || '').replace(/\u00A0/g, ' ').replace(/^["']|["']$/g, '').trim();
+            if (!raw) return '';
+            const parts = raw.split(/\s+/);
+            if (parts.length === 1) return `${parts[0]} w - - 0 1`;
+            const turn = parts[1].toLowerCase() === 'b' ? 'b' : 'w';
+            if (parts.length === 2) return `${parts[0]} ${turn} - - 0 1`;
+            if (parts.length === 3) return `${parts[0]} ${turn} ${parts[2]} - 0 1`;
+            if (parts.length === 4) return `${parts[0]} ${turn} ${parts[2]} ${parts[3]} 0 1`;
+            if (parts.length === 5) return `${parts[0]} ${turn} ${parts[2]} ${parts[3]} ${parts[4]} 1`;
+            return `${parts[0]} ${turn} ${parts[2]} ${parts[3]} ${parts[4]} ${parts[5]}`;
+        }
+
+        function skipNonMoveChars(str, idx) {
+            let i = idx;
+            while (i < str.length) {
+                const sub = str.slice(i);
+                const sepMatch = sub.match(/^[\s,;!?()]+/);
+                if (sepMatch) { i += sepMatch[0].length; continue; }
+                const numMatch = sub.match(/^\d+\.{1,3}/);
+                if (numMatch) { i += numMatch[0].length; continue; }
+                break;
+            }
+            return i;
+        }
+
+        function isAtEndOrResult(str, idx) {
+            const rest = str.slice(idx).trim();
+            if (!rest) return true;
+            return /^(?:1-0|0-1|1\/2-1\/2|\*)$/.test(rest);
+        }
+
+        function buildMoveCandidates(chessInstance) {
+            const legalMoves = chessInstance.moves({ verbose: true }) || [];
+            const entries = [];
+
+            legalMoves.forEach(m => {
+                const seen = new Set();
+                const pushCand = (text, caseInsensitive = false) => {
+                    if (!text) return;
+                    const key = (caseInsensitive ? 'i:' : 's:') + text;
+                    if (seen.has(key)) return;
+                    seen.add(key);
+                    entries.push({ move: m, text, caseInsensitive });
+                };
+
+                const san = m.san;
+                const baseSan = san.replace(/[+#]+$/, '');
+                pushCand(san, false);
+                pushCand(baseSan + '#', false);
+                pushCand(baseSan + '+', false);
+                pushCand(baseSan, false);
+
+                if (m.promotion) {
+                    const pUp = m.promotion.toUpperCase();
+                    const pLow = m.promotion.toLowerCase();
+                    const noEqUp = baseSan.replace('=' + pUp, pUp);
+                    const eqLow = baseSan.replace('=' + pUp, '=' + pLow);
+                    const noEqLow = baseSan.replace('=' + pUp, pLow);
+                    [noEqUp, eqLow, noEqLow].forEach(variant => {
+                        pushCand(variant + '#', false);
+                        pushCand(variant + '+', false);
+                        pushCand(variant, false);
+                    });
+                    pushCand(`${m.from}${m.to}=${pLow}`, true);
+                    pushCand(`${m.from}${m.to}${pLow}`, true);
+                    pushCand(`${m.from}-${m.to}=${pLow}`, true);
+                    pushCand(`${m.from}-${m.to}${pLow}`, true);
+                    if (pLow === 'q') {
+                        pushCand(`${m.from}${m.to}`, true);
+                        pushCand(`${m.from}-${m.to}`, true);
+                    }
+                } else {
+                    pushCand(`${m.from}${m.to}`, true);
+                    pushCand(`${m.from}-${m.to}`, true);
+                }
+
+                if (baseSan === 'O-O' || baseSan === 'O-O-O') {
+                    const zeroForm = baseSan.replace(/O/g, '0');
+                    pushCand(zeroForm + '#', false);
+                    pushCand(zeroForm + '+', false);
+                    pushCand(zeroForm, false);
+                }
+
+                if (/^[KQRBN]/.test(baseSan)) {
+                    const lowerPiece = baseSan.charAt(0).toLowerCase() + baseSan.slice(1);
+                    pushCand(lowerPiece + '#', false);
+                    pushCand(lowerPiece + '+', false);
+                    pushCand(lowerPiece, false);
+                }
+            });
+
+            entries.sort((a, b) => {
+                if (b.text.length !== a.text.length) return b.text.length - a.text.length;
+                if (a.caseInsensitive !== b.caseInsensitive) return a.caseInsensitive ? 1 : -1;
+                return 0;
+            });
+            return entries;
+        }
+
+        function matchMoveSequenceFromIndex(fen, rawStr, startIdx) {
+            if (typeof Chess === 'undefined') return null;
+            const chess = new Chess();
+            if (!chess.load(fen)) return null;
+
+            const failedStates = new Set();
+            let nodesVisited = 0;
+            const MAX_NODES = 2500;
+
+            function dfs(idx, acc) {
+                if (nodesVisited++ > MAX_NODES) return null;
+                const nextIdx = skipNonMoveChars(rawStr, idx);
+                if (isAtEndOrResult(rawStr, nextIdx)) return acc.length > 0 ? acc : null;
+
+                const stateKey = nextIdx + '|' + chess.fen();
+                if (failedStates.has(stateKey)) return null;
+
+                const remaining = rawStr.slice(nextIdx);
+                const candidates = buildMoveCandidates(chess);
+
+                for (let i = 0; i < candidates.length; i++) {
+                    const cand = candidates[i];
+                    const len = cand.text.length;
+                    if (remaining.length < len) continue;
+                    const slice = remaining.slice(0, len);
+                    const matched = cand.caseInsensitive ? slice.toLowerCase() === cand.text.toLowerCase() : slice === cand.text;
+                    if (!matched) continue;
+
+                    const played = chess.move({ from: cand.move.from, to: cand.move.to, promotion: cand.move.promotion || 'q' });
+                    if (!played) continue;
+
+                    acc.push({
+                        raw: slice,
+                        from: played.from,
+                        to: played.to,
+                        promotion: played.promotion || null,
+                        san: played.san,
+                        color: played.color
+                    });
+
+                    const res = dfs(nextIdx + len, acc);
+                    if (res) return res;
+
+                    acc.pop();
+                    chess.undo();
+                }
+
+                failedStates.add(stateKey);
+                return null;
+            }
+            return dfs(startIdx, []);
+        }
+
+        function extractLeadingSetupCandidates(rawStr, startIdx) {
+            const rest = rawStr.slice(startIdx);
+            const patterns = [
+                /^(?:O-O-O|O-O|0-0-0|0-0)[+#]?/,
+                /^[KQRBN][a-h]?[1-8]?x?[a-h][1-8][+#]?/,
+                /^[a-h]x[a-h][1-8](?:=?[QRBNqrbn])?[+#]?/,
+                /^[a-h][1-8](?:=?[QRBNqrbn])?[+#]?/,
+                /^[a-h][1-8]-?[a-h][1-8](?:=?[QRBNqrbn])?/i
+            ];
+            const found = [];
+            patterns.forEach(re => {
+                const m = rest.match(re);
+                if (m && m[0] && !found.includes(m[0])) found.push(m[0]);
+            });
+            return found;
+        }
+
+        function validatePuzzleRecord(fenStr, movesStr) {
+            if (typeof Chess === 'undefined') return { valid: false, fen: '', steps: [] };
+            const fen = normalizeFen(fenStr);
+            if (!fen) return { valid: false, fen: '', steps: [] };
+            const checkBoard = new Chess();
+            if (!checkBoard.load(fen)) return { valid: false, fen, steps: [] };
+            const cleanedMoves = String(movesStr || '').replace(/\u00A0/g, ' ').trim();
+            if (!cleanedMoves) return { valid: false, fen, steps: [] };
+
+            const directSteps = matchMoveSequenceFromIndex(fen, cleanedMoves, 0);
+            if (directSteps && directSteps.length > 0) return { valid: true, fen, steps: directSteps };
+
+            const afterFirstNum = skipNonMoveChars(cleanedMoves, 0);
+            const leadingCandidates = extractLeadingSetupCandidates(cleanedMoves, afterFirstNum);
+            for (let i = 0; i < leadingCandidates.length; i++) {
+                const setupToken = leadingCandidates[i];
+                const afterSetupSteps = matchMoveSequenceFromIndex(fen, cleanedMoves, afterFirstNum + setupToken.length);
+                if (afterSetupSteps && afterSetupSteps.length > 0) return { valid: true, fen, steps: afterSetupSteps };
+            }
+            return { valid: false, fen, steps: [] };
+        }
+
+        // --- TIME & RANKING UTILITIES ---
+        function formatCountdown(ms) {
+            const totalSec = Math.max(0, Math.floor(ms / 1000));
+            const h = Math.floor(totalSec / 3600);
+            const m = Math.floor((totalSec % 3600) / 60);
+            const s = totalSec % 60;
+            if (h > 0) return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+            return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+        }
+
+        function formatDurationSec(sec) {
+            const total = Math.max(0, Math.floor(Number(sec) || 0));
+            const h = Math.floor(total / 3600);
+            const m = Math.floor((total % 3600) / 60);
+            const s = total % 60;
+            if (h > 0) return `${h}h ${String(m).padStart(2, '0')}m ${String(s).padStart(2, '0')}s`;
+            return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+        }
+
+        function rankResultsList(results) {
+            const list = Array.isArray(results) ? results.slice() : [];
+            list.sort((a, b) => {
+                const scoreDiff = (Number(b.score) || 0) - (Number(a.score) || 0);
+                if (scoreDiff !== 0) return scoreDiff;
+                const timeDiff = (Number(a.timeTakenSeconds) || 0) - (Number(b.timeTakenSeconds) || 0);
+                if (timeDiff !== 0) return timeDiff;
+                const aTime = new Date(a.completedAt || 0).getTime() || 0;
+                const bTime = new Date(b.completedAt || 0).getTime() || 0;
+                if (aTime !== bTime) return aTime - bTime;
+                return String(a.username || '').localeCompare(String(b.username || ''));
+            });
+            return list.map((item, idx) => ({ ...item, rank: idx + 1 }));
+        }
+
+        function renderStaticMiniBoardHtml(fenStr, maxWidthClass = 'max-w-[140px]') {
+            const rawFen = normalizeFen(fenStr) || '8/8/8/8/8/8/8/8 w - - 0 1';
+            const placement = rawFen.split(/\s+/)[0] || '';
+            const rows = placement.split('/');
+            if (rows.length !== 8) {
+                return `<div class="p-2 text-center text-[10px] text-slate-400 bg-slate-50 rounded border border-slate-200">Board unavailable</div>`;
+            }
+
+            const pieceMap = {
+                'P': 'wP', 'N': 'wN', 'B': 'wB', 'R': 'wR', 'Q': 'wQ', 'K': 'wK',
+                'p': 'bP', 'n': 'bN', 'b': 'bB', 'r': 'bR', 'q': 'bQ', 'k': 'bK'
+            };
+
+            let squaresHtml = '';
+            for (let r = 0; r < 8; r++) {
+                let col = 0;
+                for (let ch of rows[r]) {
+                    if (col >= 8) break;
+                    if (/[1-8]/.test(ch)) {
+                        const emptyCount = parseInt(ch, 10);
+                        for (let e = 0; e < emptyCount && col < 8; e++) {
+                            const isLight = (r + col) % 2 === 0;
+                            squaresHtml += `<div class="aspect-square ${isLight ? 'bg-[#f0d9b5]' : 'bg-[#b58863]'}"></div>`;
+                            col++;
+                        }
+                    } else if (pieceMap[ch]) {
+                        const isLight = (r + col) % 2 === 0;
+                        const imgUrl = `${PIECE_IMG_BASE}${pieceMap[ch]}.png`;
+                        squaresHtml += `<div class="aspect-square ${isLight ? 'bg-[#f0d9b5]' : 'bg-[#b58863]'} flex items-center justify-center p-0.5"><img src="${imgUrl}" alt="${ch}" class="w-full h-full object-contain select-none"></div>`;
+                        col++;
+                    }
+                }
+                while (col < 8) {
+                    const isLight = (r + col) % 2 === 0;
+                    squaresHtml += `<div class="aspect-square ${isLight ? 'bg-[#f0d9b5]' : 'bg-[#b58863]'}"></div>`;
+                    col++;
+                }
+            }
+
+            return `
+                <div class="w-full ${maxWidthClass} mx-auto">
+                    <div class="grid grid-cols-8 border-2 border-slate-300 rounded-lg overflow-hidden shadow-sm">
+                        ${squaresHtml}
+                    </div>
+                </div>
+            `;
+        }
+
+        // --- ZERO-SCROLL DYNAMIC SQUARE BOARD SIZER (MOBILE + TABLET + DESKTOP) ---
+        function fitBoardToSlot(slotId, wrapId, maxPx = 640) {
+            const slot = document.getElementById(slotId);
+            const wrap = document.getElementById(wrapId);
+            if (!slot || !wrap) return;
+            const rect = slot.getBoundingClientRect();
+            const size = Math.max(180, Math.min(maxPx, Math.floor(Math.min(rect.width, rect.height))));
+            wrap.style.width = `${size}px`;
+            wrap.style.height = `${size}px`;
+        }
+
+        function attachTestBoardAutoFit() {
+            if (boardResizeObserver) {
+                boardResizeObserver.disconnect();
+                boardResizeObserver = null;
+            }
+            const slot = document.getElementById('puzzleBoardSlot');
+            if (!slot) return;
+            const doFit = () => fitBoardToSlot('puzzleBoardSlot', 'puzzleBoardWrap', 640);
+            if (typeof ResizeObserver !== 'undefined') {
+                boardResizeObserver = new ResizeObserver(doFit);
+                boardResizeObserver.observe(slot);
+            }
+            requestAnimationFrame(doFit);
+        }
+
+        window.addEventListener('resize', () => {
+            fitBoardToSlot('puzzleBoardSlot', 'puzzleBoardWrap', 640);
+            fitBoardToSlot('analysisBoardSlot', 'analysisBoardWrap', 560);
+        });
+
+        // --- LOCAL PROGRESS PERSISTENCE ---
+        function getProgressStorageKey() {
+            const uname = window.currentUser ? String(window.currentUser.username).trim().toLowerCase() : 'guest';
+            return `cta_puzzle_test_progress_${uname}_${testWindowKey}`;
+        }
+
+        function saveLocalProgress() {
+            try {
+                localStorage.setItem(getProgressStorageKey(), JSON.stringify({
+                    startedAtMs: testStartedAtMs,
+                    currentIndex: currentIndex,
+                    attempts: puzzleAttempts
+                }));
+            } catch (e) {}
+        }
+
+        function loadLocalProgress() {
+            try {
+                const raw = localStorage.getItem(getProgressStorageKey());
+                if (!raw) return null;
+                return JSON.parse(raw);
+            } catch (e) {
+                return null;
+            }
+        }
+
+        function clearLocalProgress() {
+            try { localStorage.removeItem(getProgressStorageKey()); } catch (e) {}
+        }
+
+        function isPlayableStatus(status) {
+            return status === 'pending' || status === 'skipped';
+        }
+
+        function getScoreCount() {
+            return puzzleAttempts.filter(a => a.status === 'correct').length;
+        }
+
+        function getRemainingUnsolvedCount() {
+            return puzzleAttempts.filter(a => isPlayableStatus(a.status)).length;
+        }
+
+        function findNextPlayableIndex(fromIndex, excludeCurrent = true) {
+            // 1. Prefer untouched 'pending' puzzles first
+            for (let i = fromIndex + 1; i < puzzleAttempts.length; i++) {
+                if (puzzleAttempts[i].status === 'pending') return i;
+            }
+            for (let i = 0; i < fromIndex; i++) {
+                if (puzzleAttempts[i].status === 'pending') return i;
+            }
+            // 2. Then loop back to 'skipped' puzzles so students can solve them again
+            for (let i = fromIndex + 1; i < puzzleAttempts.length; i++) {
+                if (puzzleAttempts[i].status === 'skipped') return i;
+            }
+            for (let i = 0; i < fromIndex; i++) {
+                if (puzzleAttempts[i].status === 'skipped') return i;
+            }
+            if (!excludeCurrent && puzzleAttempts[fromIndex] && isPlayableStatus(puzzleAttempts[fromIndex].status)) {
+                return fromIndex;
+            }
+            return -1;
+        }
+
+        // --- INTERACTIVE 64-SQUARE TEST BOARD (DRAG + TAP + PROMOTION PICKER) ---
+        function cleanupActiveDrag() {
+            const ghost = document.getElementById('dragGhostPiece');
+            if (ghost) ghost.remove();
+            if (activeDragInfo && activeDragInfo.hiddenImg) {
+                activeDragInfo.hiddenImg.style.opacity = '1';
+            }
+            if (activeDragInfo && activeDragInfo.boardEl && activeDragInfo.pointerId !== undefined) {
+                try { activeDragInfo.boardEl.releasePointerCapture(activeDragInfo.pointerId); } catch (e) {}
+            }
+            activeDragInfo = null;
+        }
+
+        function hidePromotionPicker() {
+            const picker = document.getElementById('studentPromoPicker');
+            if (picker) picker.classList.add('hidden');
+            pendingPromotion = null;
+        }
+
+        function showPromotionPicker(fromSq, toSq, color) {
+            const picker = document.getElementById('studentPromoPicker');
+            const optionsEl = document.getElementById('studentPromoOptions');
+            if (!picker || !optionsEl) return;
+
+            pendingPromotion = { fromSq, toSq };
+            const pieces = [
+                { code: 'q', label: 'Queen' },
+                { code: 'r', label: 'Rook' },
+                { code: 'b', label: 'Bishop' },
+                { code: 'n', label: 'Knight' }
+            ];
+
+            optionsEl.innerHTML = pieces.map(p => {
+                const imgCode = color + p.code.toUpperCase();
+                return `
+                    <button type="button" onclick="selectStudentPromotion('${p.code}')" class="flex flex-col items-center gap-1 p-2 rounded-xl bg-white hover:bg-brand-50 border-2 border-slate-200 hover:border-brand-500 transition-all shadow-sm">
+                        <img src="${PIECE_IMG_BASE}${imgCode}.png" alt="${p.label}" class="w-11 h-11 object-contain">
+                        <span class="text-[10px] font-bold text-slate-700">${p.label}</span>
+                    </button>
+                `;
+            }).join('');
+
+            picker.classList.remove('hidden');
+        }
+
+        window.selectStudentPromotion = function(promoCode) {
+            if (!pendingPromotion) return;
+            const { fromSq, toSq } = pendingPromotion;
+            hidePromotionPicker();
+            attemptPuzzleMove(fromSq, toSq, promoCode);
+        };
+
+        function isCurrentPuzzleLocked() {
+            const attempt = puzzleAttempts[currentIndex];
+            if (!attempt) return true;
+            if (testCompleted || isAwaitingReply) return true;
+            if (testEndTimeMs && Date.now() > testEndTimeMs) return true;
+            // Both 'pending' and 'skipped' puzzles are playable! Only 'correct' and 'wrong' are locked.
+            return !isPlayableStatus(attempt.status);
+        }
+
+        function buildBoardGrid() {
+            const boardEl = document.getElementById('puzzleBoard');
+            if (!boardEl) return;
+
+            const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+            const ranks = ['1', '2', '3', '4', '5', '6', '7', '8'];
+            const isBlackBottom = puzzleOrientation === 'black';
+
+            const displayRanks = isBlackBottom ? [0, 1, 2, 3, 4, 5, 6, 7] : [7, 6, 5, 4, 3, 2, 1, 0];
+            const displayFiles = isBlackBottom ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
+
+            boardSquareEls = {};
+            const gridEl = document.createElement('div');
+            gridEl.className = 'grid grid-cols-8 w-full h-full';
+
+            displayRanks.forEach((rankIdx, visualRow) => {
+                displayFiles.forEach((fileIdx, visualCol) => {
+                    const sq = files[fileIdx] + ranks[rankIdx];
+                    const isLight = (fileIdx + rankIdx) % 2 !== 0;
+                    const coordColor = isLight ? 'text-[#b58863]' : 'text-[#f0d9b5]';
+
+                    const sqEl = document.createElement('div');
+                    sqEl.className = `chess-sq ${isLight ? 'sq-light' : 'sq-dark'}`;
+                    sqEl.dataset.square = sq;
+                    sqEl.dataset.baseClass = sqEl.className;
+
+                    if (visualCol === 0) {
+                        const rLabel = document.createElement('span');
+                        rLabel.className = `sq-coord-rank ${coordColor}`;
+                        rLabel.textContent = ranks[rankIdx];
+                        sqEl.appendChild(rLabel);
+                    }
+                    if (visualRow === 7) {
+                        const fLabel = document.createElement('span');
+                        fLabel.className = `sq-coord-file ${coordColor}`;
+                        fLabel.textContent = files[fileIdx];
+                        sqEl.appendChild(fLabel);
+                    }
+
+                    const pieceImg = document.createElement('img');
+                    pieceImg.className = 'chess-sq-piece hidden';
+                    pieceImg.draggable = false;
+                    pieceImg.alt = '';
+                    sqEl.appendChild(pieceImg);
+
+                    const hintEl = document.createElement('div');
+                    hintEl.className = 'hidden';
+                    sqEl.appendChild(hintEl);
+
+                    boardSquareEls[sq] = { sqEl, pieceImg, hintEl };
+                    gridEl.appendChild(sqEl);
+                });
+            });
+
+            boardEl.innerHTML = '';
+            boardEl.appendChild(gridEl);
+
+            boardEl.onpointerdown = handleBoardPointerDown;
+            boardEl.onpointermove = handleBoardPointerMove;
+            boardEl.onpointerup = handleBoardPointerUp;
+            boardEl.onpointercancel = handleBoardPointerCancel;
+
+            syncBoardDOM();
+            fitBoardToSlot('puzzleBoardSlot', 'puzzleBoardWrap', 640);
+        }
+
+        function syncBoardDOM() {
+            if (!puzzleGame) return;
+            const locked = isCurrentPuzzleLocked();
+            const legalTargets = new Set();
+
+            if (selectedSquare && !locked) {
+                const moves = puzzleGame.moves({ square: selectedSquare, verbose: true }) || [];
+                moves.forEach(m => legalTargets.add(m.to));
+            }
+
+            const currentTurn = puzzleGame.turn();
+
+            Object.keys(boardSquareEls).forEach(sq => {
+                const { sqEl, pieceImg, hintEl } = boardSquareEls[sq];
+                const piece = puzzleGame.get(sq);
+                const isSelected = selectedSquare === sq;
+                const isLastMove = lastMoveObj && (lastMoveObj.from === sq || lastMoveObj.to === sq);
+                const isWrongSq = wrongSquare === sq;
+                const isLegalTarget = legalTargets.has(sq);
+                const isMovablePiece = piece && !locked && piece.color === currentTurn;
+
+                let cls = sqEl.dataset.baseClass;
+                if (isSelected) cls += ' sq-selected';
+                else if (isWrongSq) cls += ' sq-wrong';
+                else if (isLastMove) cls += ' sq-last-move';
+                if (isMovablePiece || isLegalTarget) cls += ' cursor-pointer';
+                sqEl.className = cls;
+
+                if (piece) {
+                    const code = piece.color + piece.type.toUpperCase();
+                    const expectedSrc = `${PIECE_IMG_BASE}${code}.png`;
+                    if (pieceImg.dataset.code !== code) {
+                        pieceImg.src = expectedSrc;
+                        pieceImg.alt = code;
+                        pieceImg.dataset.code = code;
+                    }
+                    pieceImg.classList.remove('hidden');
+                    if (!activeDragInfo || activeDragInfo.hiddenImg !== pieceImg) {
+                        pieceImg.style.opacity = '1';
+                    }
+                } else {
+                    pieceImg.classList.add('hidden');
+                    pieceImg.dataset.code = '';
+                }
+
+                if (isLegalTarget) {
+                    hintEl.className = piece ? 'legal-ring' : 'legal-dot';
+                } else {
+                    hintEl.className = 'hidden';
+                }
+            });
+        }
+
+        function getSquareFromClientPoint(boardId, clientX, clientY) {
+            const ghost = document.getElementById('dragGhostPiece');
+            if (ghost) ghost.style.display = 'none';
+            const el = document.elementFromPoint(clientX, clientY);
+            if (ghost) ghost.style.display = '';
+            const sqEl = el ? el.closest(`#${boardId} .chess-sq`) : null;
+            return sqEl ? sqEl.dataset.square : null;
+        }
+
+        function handleBoardPointerDown(e) {
+            if (!puzzleGame || pendingPromotion) return;
+            if (isCurrentPuzzleLocked()) {
+                const attempt = puzzleAttempts[currentIndex];
+                if (attempt && attempt.status === 'wrong') {
+                    showToast('Wrong puzzle is in preview mode only. Move to the next puzzle.', 'info');
+                }
+                return;
+            }
+            if (e.button !== undefined && e.button !== 0) return;
+
+            const boardEl = document.getElementById('puzzleBoard');
+            const sqEl = e.target.closest('.chess-sq');
+            if (!boardEl || !sqEl) return;
+            const sq = sqEl.dataset.square;
+            if (!sq) return;
+
+            const piece = puzzleGame.get(sq);
+            const turn = puzzleGame.turn();
+
+            if (selectedSquare && selectedSquare !== sq) {
+                if (!piece || piece.color !== turn) {
+                    e.preventDefault();
+                    const fromSq = selectedSquare;
+                    selectedSquare = null;
+                    attemptPuzzleMove(fromSq, sq, null);
+                    return;
+                }
+            }
+
+            if (piece && piece.color === turn) {
+                e.preventDefault();
+                const wasAlreadySelected = selectedSquare === sq;
+                selectedSquare = sq;
+                wrongSquare = null;
+                syncBoardDOM();
+
+                const sqBundle = boardSquareEls[sq];
+                const sqRect = sqEl.getBoundingClientRect();
+                try { boardEl.setPointerCapture(e.pointerId); } catch (err) {}
+
+                activeDragInfo = {
+                    boardEl: boardEl,
+                    pointerId: e.pointerId,
+                    fromSq: sq,
+                    pieceCode: piece.color + piece.type.toUpperCase(),
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    isDragging: false,
+                    wasAlreadySelected: wasAlreadySelected,
+                    hiddenImg: sqBundle ? sqBundle.pieceImg : null,
+                    pieceSize: Math.max(44, Math.round(sqRect.width * 0.95))
+                };
+                return;
+            }
+
+            if (piece && piece.color !== turn && !selectedSquare) {
+                showToast(`It is ${turn === 'w' ? 'White' : 'Black'}'s turn to move.`, 'info');
+                return;
+            }
+
+            if (selectedSquare) {
+                selectedSquare = null;
+                syncBoardDOM();
+            }
+        }
+
+        function handleBoardPointerMove(e) {
+            if (!activeDragInfo || e.pointerId !== activeDragInfo.pointerId) return;
+            const dx = e.clientX - activeDragInfo.startX;
+            const dy = e.clientY - activeDragInfo.startY;
+
+            if (!activeDragInfo.isDragging && Math.hypot(dx, dy) > 5) {
+                activeDragInfo.isDragging = true;
+                if (activeDragInfo.hiddenImg) activeDragInfo.hiddenImg.style.opacity = '0.2';
+
+                const existingGhost = document.getElementById('dragGhostPiece');
+                if (existingGhost) existingGhost.remove();
+
+                const ghost = document.createElement('img');
+                ghost.id = 'dragGhostPiece';
+                ghost.src = `${PIECE_IMG_BASE}${activeDragInfo.pieceCode}.png`;
+                ghost.style.width = `${activeDragInfo.pieceSize}px`;
+                ghost.style.height = `${activeDragInfo.pieceSize}px`;
+                ghost.style.left = `${e.clientX}px`;
+                ghost.style.top = `${e.clientY}px`;
+                document.body.appendChild(ghost);
+            }
+
+            if (activeDragInfo.isDragging) {
+                const ghost = document.getElementById('dragGhostPiece');
+                if (ghost) {
+                    ghost.style.left = `${e.clientX}px`;
+                    ghost.style.top = `${e.clientY}px`;
+                }
+            }
+        }
+
+        function handleBoardPointerUp(e) {
+            if (!activeDragInfo || e.pointerId !== activeDragInfo.pointerId) return;
+            const drag = activeDragInfo;
+            const targetSq = drag.isDragging ? getSquareFromClientPoint('puzzleBoard', e.clientX, e.clientY) : null;
+            cleanupActiveDrag();
+
+            if (drag.isDragging) {
+                if (targetSq && targetSq !== drag.fromSq) {
+                    selectedSquare = null;
+                    attemptPuzzleMove(drag.fromSq, targetSq, null);
+                } else {
+                    syncBoardDOM();
+                }
+            } else if (drag.wasAlreadySelected) {
+                selectedSquare = null;
+                syncBoardDOM();
+            }
+        }
+
+        function handleBoardPointerCancel(e) {
+            if (!activeDragInfo || e.pointerId !== activeDragInfo.pointerId) return;
+            cleanupActiveDrag();
+            syncBoardDOM();
+        }
+
+        // --- HEADER & LIVE PLAYING BADGE ---
+        function renderHeaderHtml(user, rightExtraHtml = '', showLiveBadge = true) {
+            const testTitle = getPuzzleTestDisplayTitle();
+            const liveBadgeHtml = showLiveBadge ? `
+                <div class="flex items-center gap-1.5 bg-emerald-500/20 border border-emerald-400/40 px-2.5 py-1 rounded-lg text-[11px] md:text-xs font-bold text-emerald-300 whitespace-nowrap" title="Students currently playing this Puzzle Test">
+                    <span class="relative flex h-2 w-2">
+                        <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                        <span class="relative inline-flex rounded-full h-2 w-2 bg-emerald-400"></span>
+                    </span>
+                    <span class="live-playing-count">${window.livePlayingCount}</span>
+                    <span class="hidden sm:inline">Playing Live</span>
+                </div>
+            ` : '';
+
+            return `
+                <div class="bg-secondary-900 border-b border-slate-800 px-3 py-2.5 md:px-5 md:py-3 flex justify-between items-center gap-2 text-white flex-shrink-0">
+                    <div class="flex items-center gap-2.5 md:gap-3 min-w-0">
+                        <div class="w-8 h-8 md:w-10 md:h-10 rounded-xl bg-brand-500 text-white flex items-center justify-center text-sm md:text-lg font-bold shadow-lg shadow-brand-500/25 flex-shrink-0">
+                            <i class="fas fa-puzzle-piece"></i>
+                        </div>
+                        <div class="min-w-0">
+                            <h2 class="text-sm md:text-lg font-bold truncate leading-tight" title="${escapeHtml(testTitle)}">${escapeHtml(testTitle)}</h2>
+                            <div class="flex items-center gap-1.5 text-[10px] text-slate-300 mt-0.5">
+                                <span class="px-1.5 py-0.5 rounded bg-brand-600 text-white font-bold truncate max-w-[140px] sm:max-w-[200px]"><i class="fas fa-user mr-1"></i>${escapeHtml(user.username)}</span>
+                                <span class="hidden sm:inline px-1.5 py-0.5 rounded bg-white/10 font-bold">${escapeHtml(user.level || 'Unranked')}</span>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-1.5 md:gap-2 flex-shrink-0">
+                        ${liveBadgeHtml}
+                        ${rightExtraHtml}
+                        <button onclick="handleLogout()" class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-red-500/20 text-slate-300 hover:text-red-300 transition-all" title="Logout">
+                            <span class="text-xs font-medium hidden md:inline">Logout</span>
+                            <i class="fas fa-sign-out-alt text-sm md:text-base"></i>
+                        </button>
+                    </div>
+                </div>
+            `;
+        }
+
+        // --- SCREEN 1: WAITING FOR START TIME ---
+        function renderWaitingForStartScreen(user) {
+            stopLivePresenceTracking();
+            startLivePresenceTracking('waiting');
+
+            const testTitle = getPuzzleTestDisplayTitle();
+            const startLabel = testStartTimeMs ? new Date(testStartTimeMs).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '-';
+            const endLabel = testEndTimeMs ? new Date(testEndTimeMs).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '-';
+
+            document.getElementById('app').innerHTML = `
+                <div class="glass-panel w-full max-w-6xl rounded-2xl overflow-hidden fade-in shadow-2xl flex flex-col h-full border-0">
+                    ${renderHeaderHtml(user)}
+                    <div class="flex-grow p-4 md:p-8 bg-orange-50/30 overflow-y-auto flex items-center justify-center">
+                        <div class="max-w-lg w-full bg-white rounded-2xl border border-orange-200 shadow-lg p-6 md:p-8 text-center fade-in">
+                            <div class="w-16 h-16 rounded-2xl bg-amber-100 text-amber-600 flex items-center justify-center text-3xl mx-auto mb-4">
+                                <i class="fas fa-hourglass-half"></i>
+                            </div>
+                            <span class="inline-block bg-amber-100 text-amber-700 text-[11px] font-bold px-3 py-1 rounded-full uppercase tracking-wider mb-2">Scheduled Puzzle Test</span>
+                            <h3 class="text-xl md:text-2xl font-bold text-slate-800">${escapeHtml(testTitle)}</h3>
+                            <p class="text-slate-500 text-sm mt-1">Please wait until the scheduled start time. The puzzle board will open automatically.</p>
+
+                            <div class="my-5 bg-secondary-900 text-white rounded-2xl p-5 shadow-inner">
+                                <div class="text-[11px] uppercase tracking-widest text-slate-400 font-bold">Starts In</div>
+                                <div id="waitStartCountdown" class="text-4xl md:text-5xl font-mono font-bold text-amber-400 mt-1">--:--</div>
+                            </div>
+
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-left text-xs mb-5">
+                                <div class="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                                    <div class="text-[10px] font-bold uppercase text-slate-400">Start Date & Time</div>
+                                    <div class="font-bold text-slate-800 mt-0.5">${escapeHtml(startLabel)}</div>
+                                </div>
+                                <div class="bg-slate-50 border border-slate-200 rounded-xl p-3">
+                                    <div class="text-[10px] font-bold uppercase text-slate-400">End Date & Time</div>
+                                    <div class="font-bold text-slate-800 mt-0.5">${escapeHtml(endLabel)}</div>
+                                </div>
+                            </div>
+
+                            <div class="text-xs font-bold text-brand-600 bg-orange-50 border border-orange-100 rounded-lg py-2 px-3 mb-5">
+                                <i class="fas fa-chess-board mr-1"></i> Total Allocated Puzzles: ${window.allocatedPuzzles.length}
+                            </div>
+
+                            <button type="button" onclick="checkPuzzleTestAccessStatus()" class="bg-brand-600 hover:bg-brand-700 text-white font-bold px-5 py-2.5 rounded-lg text-sm transition-colors shadow-sm">
+                                <i class="fas fa-sync-alt mr-1.5"></i> Refresh Schedule
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            if (waitCountdownInterval) clearInterval(waitCountdownInterval);
+            const tickWait = () => {
+                const diff = testStartTimeMs - Date.now();
+                const el = document.getElementById('waitStartCountdown');
+                if (diff <= 0) {
+                    clearInterval(waitCountdownInterval);
+                    waitCountdownInterval = null;
+                    startLivePuzzleTest();
+                    return;
+                }
+                if (el) el.textContent = formatCountdown(diff);
+            };
+            tickWait();
+            waitCountdownInterval = setInterval(tickWait, 1000);
+        }
+
+        // --- SCREEN 2: COMPLETED ALL PUZZLES — WAITING FOR END TIME ---
+        function renderWaitingForEndTimeScreen(user, myResultRecord) {
+            stopLivePresenceTracking();
+            startLivePresenceTracking('waiting');
+
+            const testTitle = getPuzzleTestDisplayTitle();
+            const endLabel = testEndTimeMs ? new Date(testEndTimeMs).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : '-';
+            const totalNum = myResultRecord ? (Number(myResultRecord.totalPuzzles) || window.allocatedPuzzles.length) : window.allocatedPuzzles.length;
+            const timeStr = myResultRecord ? formatDurationSec(myResultRecord.timeTakenSeconds) : '--:--';
+
+            document.getElementById('app').innerHTML = `
+                <div class="glass-panel w-full max-w-6xl rounded-2xl overflow-hidden fade-in shadow-2xl flex flex-col h-full border-0">
+                    ${renderHeaderHtml(user)}
+                    <div class="flex-grow p-4 md:p-8 bg-orange-50/30 overflow-y-auto flex items-center justify-center">
+                        <div class="max-w-lg w-full bg-white rounded-2xl border-2 border-emerald-200 shadow-lg p-6 md:p-8 text-center fade-in">
+                            <div class="w-16 h-16 rounded-2xl bg-emerald-500 text-white flex items-center justify-center text-3xl mx-auto mb-4 shadow-lg shadow-emerald-500/25">
+                                <i class="fas fa-check-double"></i>
+                            </div>
+                            <span class="inline-block bg-emerald-100 text-emerald-700 text-[11px] font-bold px-3 py-1 rounded-full uppercase tracking-wider mb-2">${escapeHtml(testTitle)} • All ${totalNum} Puzzles Completed</span>
+                            <h3 class="text-2xl font-bold text-slate-800">Answers Saved! Waiting for Test Time to End</h3>
+                            <p class="text-slate-500 text-xs md:text-sm mt-2">Your puzzle test has been recorded (Time: <b class="font-mono text-slate-700">${timeStr}</b>). Please wait until the scheduled test time finishes to view the <b>Top 15 Rankings</b> and <b>Interactive Puzzle Analysis</b>.</p>
+
+                            <div class="my-5 bg-secondary-900 text-white rounded-2xl p-5 shadow-inner">
+                                <div class="text-[11px] uppercase tracking-widest text-slate-400 font-bold">Ranks & Analysis Unlock In</div>
+                                <div id="waitEndCountdown" class="text-4xl md:text-5xl font-mono font-bold text-amber-400 mt-1">--:--</div>
+                                <div class="text-[11px] text-slate-400 mt-2">Ends at: ${escapeHtml(endLabel)}</div>
+                            </div>
+
+                            <div class="inline-flex items-center gap-2 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold px-3.5 py-2 rounded-full mb-5">
+                                <span class="relative flex h-2.5 w-2.5">
+                                    <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-75"></span>
+                                    <span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
+                                </span>
+                                <span><span class="live-playing-count">${window.livePlayingCount}</span> student(s) still playing live</span>
+                            </div>
+
+                            <div>
+                                <button type="button" onclick="checkPuzzleTestAccessStatus()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold px-4 py-2 rounded-lg text-xs transition-colors">
+                                    <i class="fas fa-sync-alt mr-1"></i> Refresh Status
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            if (waitEndCountdownInterval) clearInterval(waitEndCountdownInterval);
+            const tickEnd = async () => {
+                const diff = testEndTimeMs - Date.now();
+                const el = document.getElementById('waitEndCountdown');
+                if (diff <= 0) {
+                    clearInterval(waitEndCountdownInterval);
+                    waitEndCountdownInterval = null;
+                    stopLivePresenceTracking();
+                    const latestResults = await fetchPuzzleTestResults();
+                    window.allTestResults = Array.isArray(latestResults) ? latestResults : [];
+                    renderPostTestResultsScreen(user, myResultRecord, false, false);
+                    return;
+                }
+                if (el) el.textContent = formatCountdown(diff);
+            };
+            tickEnd();
+            waitEndCountdownInterval = setInterval(tickEnd, 1000);
+        }
+
+        // --- SCREEN 3: ZERO-SCROLL LIVE PUZZLE TEST SHELL (NO SUBMIT BUTTON) ---
+        function renderPuzzleShell(user) {
+            const headerTimerHtml = `
+                <div id="headerTimerPill" class="flex items-center gap-1.5 bg-white/10 px-2.5 py-1 rounded-lg font-mono text-xs md:text-sm font-bold text-amber-300 border border-white/10 whitespace-nowrap">
+                    <i class="fas fa-stopwatch"></i>
+                    <span class="hidden md:inline text-[11px] font-sans opacity-80">Time Left:</span>
+                    <span id="puzzleTimerDisplay">--:--</span>
+                </div>
+            `;
+
+            return `
+            <div class="glass-panel w-full max-w-6xl rounded-2xl overflow-hidden fade-in shadow-2xl flex flex-col h-full border-0">
+                ${renderHeaderHtml(user, headerTimerHtml, true)}
+
+                <div id="puzzleMainBody" class="flex-grow p-2 md:p-4 bg-orange-50/30 overflow-hidden flex flex-col lg:flex-row gap-2.5 md:gap-4 min-h-0">
+                    <!-- BIG ZERO-SCROLL CHESSBOARD PANEL -->
+                    <div class="flex-1 min-h-0 min-w-0 bg-white rounded-xl border border-orange-100 shadow-sm p-2.5 md:p-4 flex flex-col overflow-hidden">
+                        <!-- Compact Top Bar -->
+                        <div class="flex items-center justify-between gap-2 pb-2 flex-shrink-0">
+                            <div class="min-w-0 flex items-center gap-2 flex-wrap">
+                                <span id="puzzleThemeBadge" class="inline-block bg-brand-100 text-brand-700 text-[10px] md:text-[11px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wide">Puzzle</span>
+                                <h3 id="puzzleTitleHeading" class="font-bold text-slate-800 text-sm md:text-lg truncate">Puzzle 1</h3>
+                                <span id="puzzlePreviewBadge" class="hidden inline-block bg-slate-800 text-white text-[10px] font-bold px-2 py-0.5 rounded-full uppercase"><i class="fas fa-eye mr-1"></i>Preview (0 pts)</span>
+                            </div>
+                            <div id="turnIndicatorBadge" class="px-2.5 py-1 rounded-lg text-[11px] md:text-xs font-bold border bg-slate-50 text-slate-700 border-slate-200 whitespace-nowrap flex-shrink-0">
+                                White to Move
+                            </div>
+                        </div>
+
+                        <!-- Auto-Maximized Square Board Slot (Zero Scroll on Any Screen Ratio) -->
+                        <div id="puzzleBoardSlot" class="flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden">
+                            <div id="puzzleBoardWrap">
+                                <div id="puzzleBoard"></div>
+                                <div id="studentPromoPicker" class="hidden absolute inset-0 bg-slate-900/75 rounded-lg flex items-center justify-center p-4 z-30">
+                                    <div class="bg-white rounded-xl p-4 shadow-2xl border-2 border-brand-500 text-center w-full max-w-[260px]">
+                                        <div class="text-xs font-bold uppercase tracking-wider text-brand-600 mb-3">Select Promotion Piece</div>
+                                        <div id="studentPromoOptions" class="grid grid-cols-4 gap-2"></div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Compact Feedback & Skip / Next Strip -->
+                        <div class="pt-2 flex flex-col sm:flex-row items-center gap-2 flex-shrink-0">
+                            <div id="puzzleFeedbackBox" class="flex-1 w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs md:text-sm font-medium text-slate-600 text-center truncate">
+                                Drag or tap a piece to play the best move.
+                            </div>
+                            <button type="button" id="btnNextOrSkip" onclick="handleNextOrSkipClick()" class="w-full sm:w-auto bg-brand-600 hover:bg-brand-700 text-white font-bold px-4 py-2 rounded-lg text-xs md:text-sm shadow-sm transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap flex-shrink-0">
+                                <i class="fas fa-forward"></i> <span>Skip & Next</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- COMPACT SIDEBAR (DESKTOP) / COMPACT BOTTOM BAR (MOBILE & TABLET) -->
+                    <div class="lg:w-72 xl:w-80 flex-shrink-0 flex flex-col gap-2.5 overflow-hidden">
+                        <!-- Desktop Timer + Live Players Card -->
+                        <div class="hidden lg:flex flex-col gap-2.5 bg-white rounded-xl border border-orange-100 shadow-sm p-4 flex-shrink-0">
+                            <div class="bg-secondary-900 text-white rounded-xl p-3 flex items-center justify-between">
+                                <div>
+                                    <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400">Time Remaining</div>
+                                    <div id="puzzleTimerCardValue" class="text-2xl font-mono font-bold text-amber-400 mt-0.5">--:--</div>
+                                </div>
+                                <div class="w-9 h-9 rounded-lg bg-white/10 flex items-center justify-center text-amber-400">
+                                    <i class="fas fa-hourglass-half"></i>
+                                </div>
+                            </div>
+                            <div class="flex items-center justify-between bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 text-xs font-bold text-emerald-700">
+                                <span class="flex items-center gap-2">
+                                    <span class="relative flex h-2.5 w-2.5">
+                                        <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-75"></span>
+                                        <span class="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
+                                    </span>
+                                    Playing Live Now
+                                </span>
+                                <span class="live-playing-count text-sm font-extrabold">${window.livePlayingCount}</span>
+                            </div>
+                        </div>
+
+                        <!-- Progress + Puzzle Series Navigator (Never scrolls outer page) -->
+                        <div class="bg-white rounded-xl border border-orange-100 shadow-sm p-2.5 lg:p-4 flex flex-col lg:flex-1 lg:min-h-0 overflow-hidden">
+                            <div class="flex items-center justify-between gap-2 mb-1.5 lg:mb-2 flex-shrink-0">
+                                <div class="flex items-center gap-2">
+                                    <span class="text-[10px] lg:text-xs font-bold uppercase tracking-wider text-slate-500">Progress</span>
+                                    <span id="puzzleProgressText" class="text-[11px] lg:text-xs font-bold text-brand-600">0 / ${window.allocatedPuzzles.length}</span>
+                                </div>
+                                <div class="flex items-center gap-1.5 text-[10px] lg:text-xs font-bold">
+                                    <span class="bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full">✓ <span id="puzzleScoreDisplay">0</span></span>
+                                    <span class="bg-red-50 text-red-600 border border-red-200 px-2 py-0.5 rounded-full">✗ <span id="puzzleWrongDisplay">0</span></span>
+                                    <span class="bg-orange-50 text-brand-700 border border-orange-200 px-2 py-0.5 rounded-full">Left <span id="puzzleRemainingDisplay">${window.allocatedPuzzles.length}</span></span>
+                                </div>
+                            </div>
+
+                            <div class="w-full bg-slate-100 rounded-full h-1.5 lg:h-2 overflow-hidden mb-2 flex-shrink-0">
+                                <div id="puzzleProgressBar" class="bg-brand-500 h-full rounded-full transition-all duration-300" style="width: 0%"></div>
+                            </div>
+
+                            <div class="hidden lg:flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5 flex-shrink-0">
+                                <span>Series (Tap Any #)</span>
+                                <span class="font-normal">Amber = Skipped (Redo)</span>
+                            </div>
+
+                            <!-- Horizontal strip on Mobile/Tablet, Vertical wrapped grid on Desktop -->
+                            <div id="puzzleDotsGrid" class="flex lg:flex-wrap gap-1.5 overflow-x-auto lg:overflow-x-hidden lg:overflow-y-auto py-0.5 lg:flex-1 lg:content-start"></div>
+
+                            <p class="hidden lg:block text-[11px] text-slate-400 text-center mt-2 pt-2 border-t border-slate-100 flex-shrink-0">
+                                Skipped puzzles (amber) can be solved again before time ends. Ranks unlock after time finishes.
+                            </p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            `;
+        }
+
+        function setFeedback(text, tone = 'neutral') {
+            const box = document.getElementById('puzzleFeedbackBox');
+            if (!box) return;
+            const styles = {
+                neutral: 'flex-1 w-full px-3 py-2 rounded-lg bg-slate-50 border border-slate-200 text-xs md:text-sm font-medium text-slate-600 text-center',
+                success: 'flex-1 w-full px-3 py-2 rounded-lg bg-emerald-50 border-2 border-emerald-400 text-xs md:text-sm font-bold text-emerald-700 text-center',
+                error: 'flex-1 w-full px-3 py-2 rounded-lg bg-red-50 border-2 border-red-400 text-xs md:text-sm font-bold text-red-600 text-center',
+                warning: 'flex-1 w-full px-3 py-2 rounded-lg bg-amber-50 border-2 border-amber-300 text-xs md:text-sm font-bold text-amber-800 text-center'
+            };
+            box.className = styles[tone] || styles.neutral;
+            box.innerHTML = text;
+        }
+
+        function updateProgressUI() {
+            const total = window.allocatedPuzzles.length;
+            const correctCount = getScoreCount();
+            const wrongCount = puzzleAttempts.filter(a => a.status === 'wrong').length;
+            const answeredCount = correctCount + wrongCount;
+            const remainingCount = Math.max(0, total - answeredCount);
+
+            const progText = document.getElementById('puzzleProgressText');
+            const progBar = document.getElementById('puzzleProgressBar');
+            const scoreEl = document.getElementById('puzzleScoreDisplay');
+            const wrongEl = document.getElementById('puzzleWrongDisplay');
+            const remEl = document.getElementById('puzzleRemainingDisplay');
+
+            if (progText) progText.textContent = `${answeredCount} / ${total}`;
+            if (progBar) progBar.style.width = `${total > 0 ? Math.round((answeredCount / total) * 100) : 0}%`;
+            if (scoreEl) scoreEl.textContent = String(correctCount);
+            if (wrongEl) wrongEl.textContent = String(wrongCount);
+            if (remEl) remEl.textContent = String(remainingCount);
+
+            const dotsEl = document.getElementById('puzzleDotsGrid');
+            if (dotsEl) {
+                dotsEl.innerHTML = puzzleAttempts.map((a, idx) => {
+                    let cls = 'bg-slate-100 text-slate-600 border-slate-200 hover:border-brand-400';
+                    let titleLabel = 'Not Answered';
+                    if (a.status === 'correct') { cls = 'bg-emerald-500 text-white border-emerald-600'; titleLabel = 'Correct (+1)'; }
+                    else if (a.status === 'wrong') { cls = 'bg-red-500 text-white border-red-600'; titleLabel = 'Wrong (Preview Only)'; }
+                    else if (a.status === 'skipped') { cls = 'bg-amber-400 text-white border-amber-500 hover:bg-amber-500'; titleLabel = 'Skipped — Tap to Solve Again'; }
+                    if (idx === currentIndex && !testCompleted) cls += ' ring-2 ring-brand-500 ring-offset-1';
+                    return `<button type="button" onclick="openPuzzleIndex(${idx})" class="w-7 h-7 flex-shrink-0 rounded-lg border text-xs font-bold flex items-center justify-center transition-all ${cls}" title="Puzzle #${idx + 1} (${titleLabel})">${idx + 1}</button>`;
+                }).join('');
+            }
+        }
+
+        window.openPuzzleIndex = function(index) {
+            if (testCompleted || isAwaitingReply) return;
+            if (index < 0 || index >= window.allocatedPuzzles.length) return;
+            loadPuzzle(index);
+        };
+
+        function loadPuzzle(index) {
+            if (replyTimer) { clearTimeout(replyTimer); replyTimer = null; }
+            cleanupActiveDrag();
+            hidePromotionPicker();
+
+            if (index < 0 || index >= window.allocatedPuzzles.length) {
+                finishAndSubmitPuzzleTest(false);
+                return;
+            }
+
+            currentIndex = index;
+            currentMoveStep = 0;
+            selectedSquare = null;
+            lastMoveObj = null;
+            wrongSquare = null;
+            isAwaitingReply = false;
+
+            const puzzle = window.allocatedPuzzles[index];
+            const attempt = puzzleAttempts[index];
+            puzzleGame = new Chess();
+            puzzleGame.load(puzzle.validatedFen);
+            const sideToMove = puzzleGame.turn();
+            puzzleOrientation = sideToMove === 'w' ? 'white' : 'black';
+
+            const themeEl = document.getElementById('puzzleThemeBadge');
+            const titleEl = document.getElementById('puzzleTitleHeading');
+            const previewBadge = document.getElementById('puzzlePreviewBadge');
+            const turnBadge = document.getElementById('turnIndicatorBadge');
+            const btnNextOrSkip = document.getElementById('btnNextOrSkip');
+
+            if (themeEl) themeEl.textContent = puzzle.theme || `Series #${index + 1}`;
+            if (titleEl) titleEl.textContent = `#${index + 1}: ${puzzle.title || 'Tactical Puzzle'}`;
+
+            if (turnBadge) {
+                if (sideToMove === 'w') {
+                    turnBadge.className = 'px-2.5 py-1 rounded-lg text-[11px] md:text-xs font-bold border bg-white text-slate-800 border-slate-300 shadow-sm whitespace-nowrap flex-shrink-0';
+                    turnBadge.innerHTML = '<i class="fas fa-chess-pawn mr-1"></i> White to Move';
+                } else {
+                    turnBadge.className = 'px-2.5 py-1 rounded-lg text-[11px] md:text-xs font-bold border bg-secondary-900 text-white border-secondary-800 shadow-sm whitespace-nowrap flex-shrink-0';
+                    turnBadge.innerHTML = '<i class="fas fa-chess-pawn mr-1"></i> Black to Move';
+                }
+            }
+
+            if (attempt.status === 'pending') {
+                if (previewBadge) previewBadge.classList.add('hidden');
+                if (btnNextOrSkip) btnNextOrSkip.innerHTML = `<i class="fas fa-forward"></i> <span>Skip & Next</span>`;
+                setFeedback(`Find the best move for <b>${sideToMove === 'w' ? 'White' : 'Black'}</b>.`, 'neutral');
+            } else if (attempt.status === 'skipped') {
+                // Skipped puzzle is playable again!
+                if (previewBadge) previewBadge.classList.add('hidden');
+                if (btnNextOrSkip) btnNextOrSkip.innerHTML = `<i class="fas fa-forward"></i> <span>Skip & Next</span>`;
+                setFeedback(`<i class="fas fa-redo mr-1"></i> Skipped earlier — solve it now for <b>${sideToMove === 'w' ? 'White' : 'Black'}</b>!`, 'warning');
+            } else if (attempt.status === 'wrong') {
+                if (previewBadge) previewBadge.classList.remove('hidden');
+                if (btnNextOrSkip) btnNextOrSkip.innerHTML = `<i class="fas fa-arrow-right"></i> <span>Next Puzzle</span>`;
+                setFeedback(
+                    `<i class="fas fa-times-circle mr-1"></i> You have moved wrong (${escapeHtml(attempt.wrongMove || 'Wrong')}). Move to the next puzzle (0 pts).`,
+                    'error'
+                );
+            } else if (attempt.status === 'correct') {
+                puzzle.steps.forEach(st => {
+                    puzzleGame.move({ from: st.from, to: st.to, promotion: st.promotion || 'q' });
+                });
+                if (previewBadge) previewBadge.classList.add('hidden');
+                if (btnNextOrSkip) btnNextOrSkip.innerHTML = `<i class="fas fa-arrow-right"></i> <span>Next Puzzle</span>`;
+                setFeedback(`<i class="fas fa-check-circle mr-1"></i> Solved Correctly (+1 pt). Viewing preview.`, 'success');
+            }
+
+            buildBoardGrid();
+            updateProgressUI();
+            saveLocalProgress();
+        }
+
+        function attemptPuzzleMove(source, target, chosenPromotion = null) {
+            if (isCurrentPuzzleLocked()) return false;
+
+            const puzzle = window.allocatedPuzzles[currentIndex];
+            const attempt = puzzleAttempts[currentIndex];
+            const expected = puzzle.steps[currentMoveStep];
+            if (!expected) return false;
+
+            const movingPiece = puzzleGame.get(source);
+            const isPawnPromotion = movingPiece && movingPiece.type === 'p' && (target[1] === '8' || target[1] === '1');
+            if (isPawnPromotion && !chosenPromotion) {
+                const legalPromoCheck = puzzleGame.move({ from: source, to: target, promotion: 'q' });
+                if (legalPromoCheck) {
+                    puzzleGame.undo();
+                    syncBoardDOM();
+                    showPromotionPicker(source, target, movingPiece.color);
+                    return false;
+                }
+            }
+
+            const promoToUse = chosenPromotion || 'q';
+            const moveObj = puzzleGame.move({ from: source, to: target, promotion: promoToUse });
+            if (!moveObj) {
+                wrongSquare = target;
+                syncBoardDOM();
+                setTimeout(() => { wrongSquare = null; syncBoardDOM(); }, 350);
+                return false;
+            }
+
+            const promoMismatch = expected.promotion && moveObj.promotion !== expected.promotion;
+            if (moveObj.from !== expected.from || moveObj.to !== expected.to || promoMismatch) {
+                puzzleGame.undo();
+                wrongSquare = target;
+                attempt.status = 'wrong';
+                attempt.wrongMove = moveObj.san || `${source}-${target}`;
+                attempt.expectedMove = expected.san;
+                saveLocalProgress();
+                syncBoardDOM();
+                updateProgressUI();
+
+                const previewBadge = document.getElementById('puzzlePreviewBadge');
+                const btnNextOrSkip = document.getElementById('btnNextOrSkip');
+                if (previewBadge) previewBadge.classList.remove('hidden');
+                if (btnNextOrSkip) btnNextOrSkip.innerHTML = `<i class="fas fa-arrow-right"></i> <span>Next Puzzle</span>`;
+
+                setFeedback(
+                    `<i class="fas fa-times-circle mr-1"></i> You have moved wrong (${escapeHtml(attempt.wrongMove)})! Move to the next puzzle. (0 pts)`,
+                    'error'
+                );
+                showToast('You have moved wrong! Move to the next puzzle.', 'error');
+
+                if (getRemainingUnsolvedCount() === 0) {
+                    setTimeout(() => finishAndSubmitPuzzleTest(false), 1100);
+                }
+                return false;
+            }
+
+            // Correct move!
+            wrongSquare = null;
+            lastMoveObj = { from: moveObj.from, to: moveObj.to };
+            currentMoveStep += 1;
+            syncBoardDOM();
+
+            if (currentMoveStep >= puzzle.steps.length) {
+                attempt.status = 'correct';
+                saveLocalProgress();
+                updateProgressUI();
+                isAwaitingReply = true;
+                setFeedback(`<i class="fas fa-check-circle mr-1"></i> Correct! (+1 pt) Moving to next puzzle...`, 'success');
+                showToast('Correct! +1 Point', 'success');
+
+                replyTimer = setTimeout(() => {
+                    isAwaitingReply = false;
+                    const nextIdx = findNextPlayableIndex(currentIndex, true);
+                    if (nextIdx === -1) finishAndSubmitPuzzleTest(false);
+                    else loadPuzzle(nextIdx);
+                }, 700);
+                return true;
+            }
+
+            isAwaitingReply = true;
+            setFeedback(`<i class="fas fa-check mr-1"></i> Good move! Keep going...`, 'success');
+
+            replyTimer = setTimeout(() => {
+                const replyStep = puzzle.steps[currentMoveStep];
+                if (replyStep) {
+                    const replyMove = puzzleGame.move({
+                        from: replyStep.from,
+                        to: replyStep.to,
+                        promotion: replyStep.promotion || 'q'
+                    });
+                    if (replyMove) {
+                        lastMoveObj = { from: replyMove.from, to: replyMove.to };
+                        currentMoveStep += 1;
+                    }
+                }
+                isAwaitingReply = false;
+                syncBoardDOM();
+
+                if (currentMoveStep >= puzzle.steps.length) {
+                    attempt.status = 'correct';
+                    saveLocalProgress();
+                    updateProgressUI();
+                    setFeedback(`<i class="fas fa-check-circle mr-1"></i> Correct! (+1 pt) Moving to next puzzle...`, 'success');
+                    showToast('Correct! +1 Point', 'success');
+                    replyTimer = setTimeout(() => {
+                        const nextIdx = findNextPlayableIndex(currentIndex, true);
+                        if (nextIdx === -1) finishAndSubmitPuzzleTest(false);
+                        else loadPuzzle(nextIdx);
+                    }, 700);
+                } else {
+                    setFeedback(`Your turn — continue the tactic!`, 'neutral');
+                }
+            }, 400);
+
+            return true;
+        }
+
+        window.moveToNextPuzzle = function() {
+            if (testCompleted || isAwaitingReply) return;
+            const nextIdx = findNextPlayableIndex(currentIndex, true);
+            if (nextIdx !== -1) {
+                loadPuzzle(nextIdx);
+                return;
+            }
+            if (getRemainingUnsolvedCount() === 0) {
+                finishAndSubmitPuzzleTest(false);
+            } else {
+                showToast('This is your last remaining skipped puzzle — you can solve it now!', 'info');
+                loadPuzzle(currentIndex);
+            }
+        };
+
+        window.handleNextOrSkipClick = function() {
+            if (testCompleted || isAwaitingReply) return;
+            const attempt = puzzleAttempts[currentIndex];
+            if (attempt && isPlayableStatus(attempt.status)) {
+                const nextIdx = findNextPlayableIndex(currentIndex, true);
+                attempt.status = 'skipped';
+                saveLocalProgress();
+                updateProgressUI();
+                if (nextIdx === -1) {
+                    showToast('No other unfinished puzzles left — you can solve this puzzle anytime before time ends!', 'info');
+                    loadPuzzle(currentIndex);
+                    return;
+                }
+                showToast(`Skipped Puzzle #${currentIndex + 1} — tap #${currentIndex + 1} anytime to solve it later!`, 'info');
+                loadPuzzle(nextIdx);
+                return;
+            }
+            window.moveToNextPuzzle();
+        };
+
+        // --- LIVE COUNTDOWN TIMER ---
+        function startLiveTestCountdown() {
+            if (testCountdownInterval) clearInterval(testCountdownInterval);
+            const tick = () => {
+                if (testCompleted) return;
+                const nowMs = Date.now();
+                const remainingMs = testEndTimeMs ? (testEndTimeMs - nowMs) : 0;
+
+                const headerEl = document.getElementById('puzzleTimerDisplay');
+                const cardEl = document.getElementById('puzzleTimerCardValue');
+                const pillEl = document.getElementById('headerTimerPill');
+
+                if (testEndTimeMs && remainingMs <= 0) {
+                    if (headerEl) headerEl.textContent = '00:00';
+                    if (cardEl) cardEl.textContent = '00:00';
+                    clearInterval(testCountdownInterval);
+                    testCountdownInterval = null;
+                    showToast('Time Up! Unlocking Rankings & Analysis...', 'info');
+                    finishAndSubmitPuzzleTest(true);
+                    return;
+                }
+
+                const formatted = testEndTimeMs ? formatCountdown(remainingMs) : formatDurationSec(Math.floor((nowMs - testStartedAtMs) / 1000));
+                if (headerEl) headerEl.textContent = formatted;
+                if (cardEl) cardEl.textContent = formatted;
+
+                if (testEndTimeMs && remainingMs <= 5 * 60 * 1000) {
+                    if (cardEl) cardEl.className = 'text-2xl font-mono font-bold text-red-400 mt-0.5 animate-pulse';
+                    if (pillEl) pillEl.className = 'flex items-center gap-1.5 bg-red-600/90 px-2.5 py-1 rounded-lg font-mono text-xs md:text-sm font-bold text-white border border-red-400 animate-pulse whitespace-nowrap';
+                }
+            };
+            tick();
+            testCountdownInterval = setInterval(tick, 1000);
+        }
+
+        // --- AUTO-SAVE ON COMPLETION OR TIMEOUT ---
+        async function finishAndSubmitPuzzleTest(endedByTimeout = false) {
+            if (testCompleted || isSubmittingResult) return;
+            isSubmittingResult = true;
+            testCompleted = true;
+
+            if (testCountdownInterval) { clearInterval(testCountdownInterval); testCountdownInterval = null; }
+            if (replyTimer) { clearTimeout(replyTimer); replyTimer = null; }
+            if (boardResizeObserver) { boardResizeObserver.disconnect(); boardResizeObserver = null; }
+            cleanupActiveDrag();
+            hidePromotionPicker();
+
+            puzzleAttempts.forEach(a => {
+                if (a.status === 'pending') a.status = 'unanswered';
+            });
+
+            const score = getScoreCount();
+            const total = window.allocatedPuzzles.length;
+            const timeTakenSeconds = Math.max(1, Math.floor((Date.now() - testStartedAtMs) / 1000));
+            const completedAt = new Date().toISOString();
+
+            const payload = {
+                username: window.currentUser.username,
+                score: score,
+                totalPuzzles: total,
+                timeTakenSeconds: timeTakenSeconds,
+                completedAt: completedAt,
+                testWindowKey: testWindowKey,
+                details: puzzleAttempts
+            };
+
+            const app = document.getElementById('app');
+            if (app) {
+                app.innerHTML = `
+                    <div class="text-brand-600 font-bold flex flex-col items-center">
+                        <div class="loader mb-2 w-8 h-8 border-4"></div>
+                        Saving Your Puzzle Test Answers...
+                    </div>
+                `;
+            }
+
+            await submitPuzzleTestResultAPI(payload);
+            logActivityAPI(
+                window.currentUser.username,
+                endedByTimeout ? 'Puzzle Test Time Ended' : 'Completed All Puzzles',
+                `Score: ${score}/${total} in ${formatDurationSec(timeTakenSeconds)}`
+            );
+            clearLocalProgress();
+
+            isSubmittingResult = false;
+
+            if (testEndTimeMs && Date.now() < testEndTimeMs) {
+                renderWaitingForEndTimeScreen(window.currentUser, payload);
+                return;
+            }
+
+            stopLivePresenceTracking();
+            const latestResults = await fetchPuzzleTestResults();
+            window.allTestResults = Array.isArray(latestResults) ? latestResults : [];
+            renderPostTestResultsScreen(window.currentUser, payload, endedByTimeout, false);
+        }
+
+        // =========================================================================
+        // BIG INTERACTIVE ANALYSIS CHESSBOARD (FREE COIN MOVES + SOLUTION STEPPER)
+        // =========================================================================
+        function cleanupAnalysisDrag() {
+            const ghost = document.getElementById('dragGhostPiece');
+            if (ghost) ghost.remove();
+            if (analysisDragInfo && analysisDragInfo.hiddenImg) {
+                analysisDragInfo.hiddenImg.style.opacity = '1';
+            }
+            if (analysisDragInfo && analysisDragInfo.boardEl && analysisDragInfo.pointerId !== undefined) {
+                try { analysisDragInfo.boardEl.releasePointerCapture(analysisDragInfo.pointerId); } catch (e) {}
+            }
+            analysisDragInfo = null;
+        }
+
+        function hideAnalysisPromoPicker() {
+            const picker = document.getElementById('analysisPromoPicker');
+            if (picker) picker.classList.add('hidden');
+            if (analysisState) analysisState.pendingPromotion = null;
+        }
+
+        function showAnalysisPromoPicker(fromSq, toSq, color) {
+            const picker = document.getElementById('analysisPromoPicker');
+            const optionsEl = document.getElementById('analysisPromoOptions');
+            if (!picker || !optionsEl || !analysisState) return;
+
+            analysisState.pendingPromotion = { fromSq, toSq };
+            const pieces = [
+                { code: 'q', label: 'Queen' },
+                { code: 'r', label: 'Rook' },
+                { code: 'b', label: 'Bishop' },
+                { code: 'n', label: 'Knight' }
+            ];
+
+            optionsEl.innerHTML = pieces.map(p => {
+                const imgCode = color + p.code.toUpperCase();
+                return `
+                    <button type="button" onclick="selectAnalysisPromotion('${p.code}')" class="flex flex-col items-center gap-1 p-2 rounded-xl bg-white hover:bg-brand-50 border-2 border-slate-200 hover:border-brand-500 transition-all shadow-sm">
+                        <img src="${PIECE_IMG_BASE}${imgCode}.png" alt="${p.label}" class="w-11 h-11 object-contain">
+                        <span class="text-[10px] font-bold text-slate-700">${p.label}</span>
+                    </button>
+                `;
+            }).join('');
+
+            picker.classList.remove('hidden');
+        }
+
+        window.selectAnalysisPromotion = function(code) {
+            if (!analysisState || !analysisState.pendingPromotion) return;
+            const { fromSq, toSq } = analysisState.pendingPromotion;
+            hideAnalysisPromoPicker();
+            playAnalysisMove(fromSq, toSq, code);
+        };
+
+        function buildAnalysisBoardGrid() {
+            const boardEl = document.getElementById('analysisBoard');
+            if (!boardEl || !analysisState) return;
+
+            const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+            const ranks = ['1', '2', '3', '4', '5', '6', '7', '8'];
+            const isBlackBottom = analysisState.orientation === 'black';
+
+            const displayRanks = isBlackBottom ? [0, 1, 2, 3, 4, 5, 6, 7] : [7, 6, 5, 4, 3, 2, 1, 0];
+            const displayFiles = isBlackBottom ? [7, 6, 5, 4, 3, 2, 1, 0] : [0, 1, 2, 3, 4, 5, 6, 7];
+
+            analysisSquareEls = {};
+            const gridEl = document.createElement('div');
+            gridEl.className = 'grid grid-cols-8 w-full h-full';
+
+            displayRanks.forEach((rankIdx, visualRow) => {
+                displayFiles.forEach((fileIdx, visualCol) => {
+                    const sq = files[fileIdx] + ranks[rankIdx];
+                    const isLight = (fileIdx + rankIdx) % 2 !== 0;
+                    const coordColor = isLight ? 'text-[#b58863]' : 'text-[#f0d9b5]';
+
+                    const sqEl = document.createElement('div');
+                    sqEl.className = `chess-sq ${isLight ? 'sq-light' : 'sq-dark'}`;
+                    sqEl.dataset.square = sq;
+                    sqEl.dataset.baseClass = sqEl.className;
+
+                    if (visualCol === 0) {
+                        const rLabel = document.createElement('span');
+                        rLabel.className = `sq-coord-rank ${coordColor}`;
+                        rLabel.textContent = ranks[rankIdx];
+                        sqEl.appendChild(rLabel);
+                    }
+                    if (visualRow === 7) {
+                        const fLabel = document.createElement('span');
+                        fLabel.className = `sq-coord-file ${coordColor}`;
+                        fLabel.textContent = files[fileIdx];
+                        sqEl.appendChild(fLabel);
+                    }
+
+                    const pieceImg = document.createElement('img');
+                    pieceImg.className = 'chess-sq-piece hidden';
+                    pieceImg.draggable = false;
+                    pieceImg.alt = '';
+                    sqEl.appendChild(pieceImg);
+
+                    const hintEl = document.createElement('div');
+                    hintEl.className = 'hidden';
+                    sqEl.appendChild(hintEl);
+
+                    analysisSquareEls[sq] = { sqEl, pieceImg, hintEl };
+                    gridEl.appendChild(sqEl);
+                });
+            });
+
+            boardEl.innerHTML = '';
+            boardEl.appendChild(gridEl);
+
+            boardEl.onpointerdown = handleAnalysisPointerDown;
+            boardEl.onpointermove = handleAnalysisPointerMove;
+            boardEl.onpointerup = handleAnalysisPointerUp;
+            boardEl.onpointercancel = handleAnalysisPointerCancel;
+
+            syncAnalysisBoardDOM();
+            fitBoardToSlot('analysisBoardSlot', 'analysisBoardWrap', 560);
+        }
+
+        function syncAnalysisBoardDOM() {
+            if (!analysisGame || !analysisState) return;
+            const selSq = analysisState.selectedSquare;
+            const legalTargets = new Set();
+            if (selSq) {
+                const moves = analysisGame.moves({ square: selSq, verbose: true }) || [];
+                moves.forEach(m => legalTargets.add(m.to));
+            }
+            const turn = analysisGame.turn();
+
+            Object.keys(analysisSquareEls).forEach(sq => {
+                const { sqEl, pieceImg, hintEl } = analysisSquareEls[sq];
+                const piece = analysisGame.get(sq);
+                const isSelected = selSq === sq;
+                const isWrongHighlight = analysisState.wrongMoveHighlight && (analysisState.wrongMoveHighlight.from === sq || analysisState.wrongMoveHighlight.to === sq);
+                const isLastMove = analysisState.lastMove && (analysisState.lastMove.from === sq || analysisState.lastMove.to === sq);
+                const isLegalTarget = legalTargets.has(sq);
+                const isMovable = piece && piece.color === turn;
+
+                let cls = sqEl.dataset.baseClass;
+                if (isSelected) cls += ' sq-selected';
+                else if (isWrongHighlight) cls += ' sq-wrong';
+                else if (isLastMove) cls += ' sq-last-move';
+                if (isMovable || isLegalTarget) cls += ' cursor-pointer';
+                sqEl.className = cls;
+
+                if (piece) {
+                    const code = piece.color + piece.type.toUpperCase();
+                    const expectedSrc = `${PIECE_IMG_BASE}${code}.png`;
+                    if (pieceImg.dataset.code !== code) {
+                        pieceImg.src = expectedSrc;
+                        pieceImg.alt = code;
+                        pieceImg.dataset.code = code;
+                    }
+                    pieceImg.classList.remove('hidden');
+                    if (!analysisDragInfo || analysisDragInfo.hiddenImg !== pieceImg) {
+                        pieceImg.style.opacity = '1';
+                    }
+                } else {
+                    pieceImg.classList.add('hidden');
+                    pieceImg.dataset.code = '';
+                }
+
+                if (isLegalTarget) {
+                    hintEl.className = piece ? 'legal-ring' : 'legal-dot';
+                } else {
+                    hintEl.className = 'hidden';
+                }
+            });
+
+            updateAnalysisSidebarMeta();
+        }
+
+        function updateAnalysisSidebarMeta() {
+            if (!analysisGame || !analysisState) return;
+            const turnEl = document.getElementById('analysisTurnBadge');
+            const historyEl = document.getElementById('analysisPlayedHistory');
+            const solStepsEl = document.getElementById('analysisSolSteps');
+
+            if (turnEl) {
+                const t = analysisGame.turn();
+                if (analysisGame.in_checkmate()) {
+                    turnEl.className = 'px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-600 text-white';
+                    turnEl.innerHTML = `<i class="fas fa-crown mr-1"></i> Checkmate!`;
+                } else if (analysisGame.in_draw()) {
+                    turnEl.className = 'px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-600 text-white';
+                    turnEl.innerHTML = `<i class="fas fa-handshake mr-1"></i> Draw`;
+                } else {
+                    turnEl.className = t === 'w'
+                        ? 'px-2.5 py-1 rounded-lg text-xs font-bold bg-white text-slate-800 border border-slate-300'
+                        : 'px-2.5 py-1 rounded-lg text-xs font-bold bg-secondary-900 text-white';
+                    turnEl.innerHTML = `<i class="fas fa-chess-pawn mr-1"></i> ${t === 'w' ? 'White' : 'Black'} to Move`;
+                }
+            }
+
+            const hist = analysisGame.history();
+            if (historyEl) {
+                historyEl.innerHTML = hist.length === 0
+                    ? `<span class="text-xs text-slate-400 italic">Move any coin on the board to analyze variations...</span>`
+                    : hist.map((san, idx) => `<span class="inline-block px-2 py-0.5 rounded bg-white border border-slate-200 font-mono text-xs font-bold text-slate-700">${idx + 1}. ${escapeHtml(san)}</span>`).join('');
+            }
+
+            if (solStepsEl && analysisState.solutionSteps) {
+                solStepsEl.innerHTML = analysisState.solutionSteps.map((step, idx) => {
+                    const matchedSoFar = idx < hist.length && hist[idx] === step.san;
+                    const cls = matchedSoFar
+                        ? 'bg-emerald-500 text-white border-emerald-600'
+                        : 'bg-white text-slate-700 border-slate-200';
+                    return `<span class="inline-block px-2 py-0.5 rounded border text-xs font-mono font-bold ${cls}">${idx + 1}. ${escapeHtml(step.san)}</span>`;
+                }).join('');
+            }
+        }
+
+        function playAnalysisMove(source, target, chosenPromotion = null) {
+            if (!analysisGame || !analysisState) return;
+            const movingPiece = analysisGame.get(source);
+            const isPawnPromo = movingPiece && movingPiece.type === 'p' && (target[1] === '8' || target[1] === '1');
+            if (isPawnPromo && !chosenPromotion) {
+                const check = analysisGame.move({ from: source, to: target, promotion: 'q' });
+                if (check) {
+                    analysisGame.undo();
+                    syncAnalysisBoardDOM();
+                    showAnalysisPromoPicker(source, target, movingPiece.color);
+                    return;
+                }
+            }
+            const mv = analysisGame.move({ from: source, to: target, promotion: chosenPromotion || 'q' });
+            if (mv) {
+                analysisState.wrongMoveHighlight = null;
+                analysisState.lastMove = { from: mv.from, to: mv.to };
+                analysisState.selectedSquare = null;
+                syncAnalysisBoardDOM();
+            } else {
+                syncAnalysisBoardDOM();
+            }
+        }
+
+        function handleAnalysisPointerDown(e) {
+            if (!analysisGame || !analysisState || analysisState.pendingPromotion) return;
+            if (e.button !== undefined && e.button !== 0) return;
+
+            const boardEl = document.getElementById('analysisBoard');
+            const sqEl = e.target.closest('.chess-sq');
+            if (!boardEl || !sqEl) return;
+            const sq = sqEl.dataset.square;
+            if (!sq) return;
+
+            const piece = analysisGame.get(sq);
+            const turn = analysisGame.turn();
+
+            if (analysisState.selectedSquare && analysisState.selectedSquare !== sq) {
+                if (!piece || piece.color !== turn) {
+                    e.preventDefault();
+                    const fromSq = analysisState.selectedSquare;
+                    analysisState.selectedSquare = null;
+                    playAnalysisMove(fromSq, sq, null);
+                    return;
+                }
+            }
+
+            if (piece && piece.color === turn) {
+                e.preventDefault();
+                const wasSelected = analysisState.selectedSquare === sq;
+                analysisState.selectedSquare = sq;
+                syncAnalysisBoardDOM();
+
+                const sqBundle = analysisSquareEls[sq];
+                const sqRect = sqEl.getBoundingClientRect();
+                try { boardEl.setPointerCapture(e.pointerId); } catch (err) {}
+
+                analysisDragInfo = {
+                    boardEl: boardEl,
+                    pointerId: e.pointerId,
+                    fromSq: sq,
+                    pieceCode: piece.color + piece.type.toUpperCase(),
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    isDragging: false,
+                    wasSelected: wasSelected,
+                    hiddenImg: sqBundle ? sqBundle.pieceImg : null,
+                    pieceSize: Math.max(44, Math.round(sqRect.width * 0.95))
+                };
+                return;
+            }
+
+            if (piece && piece.color !== turn && !analysisState.selectedSquare) {
+                showToast(`It is ${turn === 'w' ? 'White' : 'Black'}'s turn to move.`, 'info');
+                return;
+            }
+
+            if (analysisState.selectedSquare) {
+                analysisState.selectedSquare = null;
+                syncAnalysisBoardDOM();
+            }
+        }
+
+        function handleAnalysisPointerMove(e) {
+            if (!analysisDragInfo || e.pointerId !== analysisDragInfo.pointerId) return;
+            const dx = e.clientX - analysisDragInfo.startX;
+            const dy = e.clientY - analysisDragInfo.startY;
+
+            if (!analysisDragInfo.isDragging && Math.hypot(dx, dy) > 5) {
+                analysisDragInfo.isDragging = true;
+                if (analysisDragInfo.hiddenImg) analysisDragInfo.hiddenImg.style.opacity = '0.2';
+
+                const existingGhost = document.getElementById('dragGhostPiece');
+                if (existingGhost) existingGhost.remove();
+
+                const ghost = document.createElement('img');
+                ghost.id = 'dragGhostPiece';
+                ghost.src = `${PIECE_IMG_BASE}${analysisDragInfo.pieceCode}.png`;
+                ghost.style.width = `${analysisDragInfo.pieceSize}px`;
+                ghost.style.height = `${analysisDragInfo.pieceSize}px`;
+                ghost.style.left = `${e.clientX}px`;
+                ghost.style.top = `${e.clientY}px`;
+                document.body.appendChild(ghost);
+            }
+
+            if (analysisDragInfo.isDragging) {
+                const ghost = document.getElementById('dragGhostPiece');
+                if (ghost) {
+                    ghost.style.left = `${e.clientX}px`;
+                    ghost.style.top = `${e.clientY}px`;
+                }
+            }
+        }
+
+        function handleAnalysisPointerUp(e) {
+            if (!analysisDragInfo || e.pointerId !== analysisDragInfo.pointerId) return;
+            const drag = analysisDragInfo;
+            const targetSq = drag.isDragging ? getSquareFromClientPoint('analysisBoard', e.clientX, e.clientY) : null;
+            cleanupAnalysisDrag();
+
+            if (drag.isDragging) {
+                if (targetSq && targetSq !== drag.fromSq) {
+                    analysisState.selectedSquare = null;
+                    playAnalysisMove(drag.fromSq, targetSq, null);
+                } else {
+                    syncAnalysisBoardDOM();
+                }
+            } else if (drag.wasSelected && analysisState) {
+                analysisState.selectedSquare = null;
+                syncAnalysisBoardDOM();
+            }
+        }
+
+        function handleAnalysisPointerCancel(e) {
+            if (!analysisDragInfo || e.pointerId !== analysisDragInfo.pointerId) return;
+            cleanupAnalysisDrag();
+            if (analysisState) syncAnalysisBoardDOM();
+        }
+
+        window.closeBigAnalysisModal = function() {
+            cleanupAnalysisDrag();
+            hideAnalysisPromoPicker();
+            if (analysisResizeObserver) {
+                analysisResizeObserver.disconnect();
+                analysisResizeObserver = null;
+            }
+            analysisGame = null;
+            analysisState = null;
+            analysisSquareEls = {};
+            const m = document.getElementById('bigAnalysisModal');
+            if (m) m.remove();
+        };
+
+        window.analysisUndoMove = function() {
+            if (!analysisGame || !analysisState) return;
+            const undone = analysisGame.undo();
+            if (undone) {
+                const hist = analysisGame.history({ verbose: true });
+                const prev = hist.length > 0 ? hist[hist.length - 1] : null;
+                analysisState.wrongMoveHighlight = null;
+                analysisState.lastMove = prev ? { from: prev.from, to: prev.to } : null;
+                analysisState.selectedSquare = null;
+                syncAnalysisBoardDOM();
+            }
+        };
+
+        window.analysisResetBoard = function() {
+            if (!analysisGame || !analysisState) return;
+            analysisGame.load(analysisState.startFen);
+            analysisState.wrongMoveHighlight = null;
+            analysisState.lastMove = null;
+            analysisState.selectedSquare = null;
+            syncAnalysisBoardDOM();
+        };
+
+        window.analysisFlipBoard = function() {
+            if (!analysisState) return;
+            analysisState.orientation = analysisState.orientation === 'white' ? 'black' : 'white';
+            buildAnalysisBoardGrid();
+        };
+
+        window.analysisPlayNextSolutionMove = function() {
+            if (!analysisGame || !analysisState || !analysisState.solutionSteps.length) return;
+            const hist = analysisGame.history();
+            const steps = analysisState.solutionSteps;
+
+            let onMainLine = true;
+            for (let i = 0; i < hist.length; i++) {
+                if (!steps[i] || hist[i] !== steps[i].san) {
+                    onMainLine = false;
+                    break;
+                }
+            }
+
+            if (!onMainLine) {
+                analysisGame.load(analysisState.startFen);
+            }
+
+            const nextIdx = analysisGame.history().length;
+            if (nextIdx >= steps.length) {
+                showToast('End of correct solution sequence.', 'info');
+                return;
+            }
+
+            const step = steps[nextIdx];
+            const mv = analysisGame.move({ from: step.from, to: step.to, promotion: step.promotion || 'q' });
+            if (mv) {
+                analysisState.wrongMoveHighlight = null;
+                analysisState.lastMove = { from: mv.from, to: mv.to };
+                analysisState.selectedSquare = null;
+                syncAnalysisBoardDOM();
+            }
+        };
+
+        window.analysisReplayMyWrongMove = function() {
+            if (!analysisGame || !analysisState || !analysisState.item || !analysisState.item.wrongMove) return;
+            const item = analysisState.item;
+            analysisGame.load(analysisState.startFen);
+            const steps = analysisState.solutionSteps || [];
+            let wrongAtIdx = 0;
+            if (item.expectedMove) {
+                const foundIdx = steps.findIndex(s => s.san === item.expectedMove);
+                if (foundIdx > 0) wrongAtIdx = foundIdx;
+            }
+            for (let i = 0; i < wrongAtIdx; i++) {
+                analysisGame.move({ from: steps[i].from, to: steps[i].to, promotion: steps[i].promotion || 'q' });
+            }
+            const rawWrong = String(item.wrongMove).trim();
+            let mv = analysisGame.move(rawWrong, { sloppy: true });
+            if (!mv && /^[a-h][1-8]-?[a-h][1-8][qrbn]?$/i.test(rawWrong)) {
+                const clean = rawWrong.replace('-', '').toLowerCase();
+                mv = analysisGame.move({ from: clean.slice(0, 2), to: clean.slice(2, 4), promotion: clean[4] || 'q' });
+            }
+            if (mv) {
+                analysisState.wrongMoveHighlight = { from: mv.from, to: mv.to };
+                analysisState.lastMove = null;
+                analysisState.selectedSquare = null;
+                syncAnalysisBoardDOM();
+                showToast(`Replayed your move: ${mv.san}`, 'info');
+            }
+        };
+
+        window.openBigAnalysisBoard = function(puzzleIndex) {
+            const list = window.currentStudentAnalysisDetails || [];
+            if (puzzleIndex < 0 || puzzleIndex >= list.length) return;
+            const item = list[puzzleIndex];
+            const validation = validatePuzzleRecord(item.fen, item.moves);
+            const startFen = validation.fen || normalizeFen(item.fen);
+
+            window.closeBigAnalysisModal();
+
+            analysisGame = new Chess();
+            if (!analysisGame.load(startFen)) {
+                showToast('Unable to load FEN on analysis board.', 'error');
+                return;
+            }
+
+            const sideToMove = analysisGame.turn();
+            analysisState = {
+                index: puzzleIndex,
+                item: item,
+                startFen: startFen,
+                solutionSteps: validation.valid ? validation.steps : [],
+                orientation: sideToMove === 'w' ? 'white' : 'black',
+                selectedSquare: null,
+                lastMove: null,
+                wrongMoveHighlight: null,
+                pendingPromotion: null
+            };
+
+            const st = String(item.status || 'unanswered').toLowerCase();
+            const statusPill = st === 'correct'
+                ? `<span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700"><i class="fas fa-check-circle mr-1"></i>Correct (+1)</span>`
+                : st === 'wrong'
+                ? `<span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-red-100 text-red-600"><i class="fas fa-times-circle mr-1"></i>Wrong (0)</span>`
+                : `<span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600"><i class="fas fa-minus-circle mr-1"></i>${st === 'skipped' ? 'Skipped' : 'Not Attempted'}</span>`;
+
+            const hasPrev = puzzleIndex > 0;
+            const hasNext = puzzleIndex < list.length - 1;
+
+            const modalHtml = `
+                <div id="bigAnalysisModal" class="fixed inset-0 z-[110] flex items-center justify-center p-2 md:p-4 bg-slate-900/80 backdrop-blur-sm fade-in">
+                    <div class="bg-white rounded-2xl shadow-2xl w-full max-w-5xl h-[94dvh] flex flex-col overflow-hidden">
+                        <div class="bg-secondary-900 px-4 py-3 flex items-center justify-between gap-2 text-white flex-shrink-0">
+                            <div class="flex items-center gap-2 min-w-0 flex-wrap">
+                                <i class="fas fa-chess-knight text-brand-500 text-lg"></i>
+                                <h3 class="font-bold text-sm md:text-base truncate">Analyze Puzzle #${puzzleIndex + 1}: ${escapeHtml(item.title || 'Untitled')}</h3>
+                                ${statusPill}
+                            </div>
+                            <div class="flex items-center gap-2 flex-shrink-0">
+                                <span id="analysisTurnBadge"></span>
+                                <button type="button" onclick="closeBigAnalysisModal()" class="text-slate-300 hover:text-white p-1" title="Close"><i class="fas fa-times text-xl"></i></button>
+                            </div>
+                        </div>
+
+                        <div class="flex-grow min-h-0 p-3 md:p-4 bg-orange-50/30 flex flex-col lg:flex-row gap-3 md:gap-4 overflow-hidden">
+                            <!-- BIG INTERACTIVE ANALYSIS CHESSBOARD (ZERO SCROLL) -->
+                            <div class="flex-1 min-h-0 min-w-0 bg-white rounded-xl border border-orange-100 shadow-sm p-2.5 md:p-3 flex flex-col overflow-hidden">
+                                <div id="analysisBoardSlot" class="flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden">
+                                    <div id="analysisBoardWrap">
+                                        <div id="analysisBoard"></div>
+                                        <div id="analysisPromoPicker" class="hidden absolute inset-0 bg-slate-900/75 rounded-lg flex items-center justify-center p-4 z-30">
+                                            <div class="bg-white rounded-xl p-4 shadow-2xl border-2 border-brand-500 text-center w-full max-w-[260px]">
+                                                <div class="text-xs font-bold uppercase tracking-wider text-brand-600 mb-3">Promote Piece</div>
+                                                <div id="analysisPromoOptions" class="grid grid-cols-4 gap-2"></div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- ANALYSIS CONTROLS & SOLUTION PANEL -->
+                            <div class="lg:w-80 flex-shrink-0 bg-white rounded-xl border border-orange-100 shadow-sm p-3 md:p-4 flex flex-col gap-2.5 overflow-y-auto max-h-[34vh] lg:max-h-none">
+                                ${st === 'wrong' && item.wrongMove ? `
+                                <div class="bg-red-50 border border-red-200 rounded-lg p-2.5 text-xs text-red-700 space-y-1.5">
+                                    <div><b>Your Wrong Move:</b> <span class="font-mono font-bold">${escapeHtml(item.wrongMove)}</span></div>
+                                    ${item.expectedMove ? `<div class="text-slate-600">Expected: <span class="font-mono font-bold text-emerald-700">${escapeHtml(item.expectedMove)}</span></div>` : ''}
+                                    <button type="button" onclick="analysisReplayMyWrongMove()" class="w-full bg-red-600 hover:bg-red-700 text-white font-bold py-1.5 px-2.5 rounded-lg text-xs transition-colors shadow-sm flex items-center justify-center gap-1.5">
+                                        <i class="fas fa-play"></i> Show My Wrong Move
+                                    </button>
+                                </div>
+                                ` : ''}
+
+                                <div class="bg-emerald-50/70 border border-emerald-200 rounded-lg p-2.5">
+                                    <div class="text-[10px] font-bold uppercase tracking-wider text-emerald-700 mb-1.5">Correct Solution</div>
+                                    <div id="analysisSolSteps" class="flex flex-wrap gap-1.5"></div>
+                                </div>
+
+                                <div class="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                                    <div class="text-[10px] font-bold uppercase tracking-wider text-slate-500 mb-1.5">Your Analysis Moves</div>
+                                    <div id="analysisPlayedHistory" class="flex flex-wrap gap-1"></div>
+                                </div>
+
+                                <div class="grid grid-cols-2 gap-2">
+                                    <button type="button" onclick="analysisPlayNextSolutionMove()" class="col-span-2 bg-brand-600 hover:bg-brand-700 text-white font-bold py-2 px-3 rounded-lg text-xs shadow-sm transition-colors flex items-center justify-center gap-1.5">
+                                        <i class="fas fa-step-forward"></i> Play Next Solution Move
+                                    </button>
+                                    <button type="button" onclick="analysisUndoMove()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-2 px-3 rounded-lg text-xs transition-colors flex items-center justify-center gap-1.5">
+                                        <i class="fas fa-undo"></i> Undo
+                                    </button>
+                                    <button type="button" onclick="analysisResetBoard()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-2 px-3 rounded-lg text-xs transition-colors flex items-center justify-center gap-1.5">
+                                        <i class="fas fa-redo"></i> Reset
+                                    </button>
+                                    <button type="button" onclick="analysisFlipBoard()" class="col-span-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold py-2 px-3 rounded-lg text-xs transition-colors flex items-center justify-center gap-1.5">
+                                        <i class="fas fa-retweet"></i> Flip Board
+                                    </button>
+                                </div>
+
+                                <div class="mt-auto pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+                                    <button type="button" ${hasPrev ? `onclick="openBigAnalysisBoard(${puzzleIndex - 1})"` : 'disabled'} class="flex-1 py-2 px-3 rounded-lg text-xs font-bold border transition-colors ${hasPrev ? 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300' : 'bg-slate-50 text-slate-300 border-slate-100 cursor-not-allowed'}">
+                                        <i class="fas fa-chevron-left mr-1"></i> Prev
+                                    </button>
+                                    <button type="button" ${hasNext ? `onclick="openBigAnalysisBoard(${puzzleIndex + 1})"` : 'disabled'} class="flex-1 py-2 px-3 rounded-lg text-xs font-bold border transition-colors ${hasNext ? 'bg-white hover:bg-slate-50 text-slate-700 border-slate-300' : 'bg-slate-50 text-slate-300 border-slate-100 cursor-not-allowed'}">
+                                        Next <i class="fas fa-chevron-right ml-1"></i>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            const tempDiv = document.createElement('div');
+            tempDiv.innerHTML = modalHtml;
+            document.getElementById('global-modals').appendChild(tempDiv.firstElementChild);
+
+            const slot = document.getElementById('analysisBoardSlot');
+            if (slot && typeof ResizeObserver !== 'undefined') {
+                analysisResizeObserver = new ResizeObserver(() => fitBoardToSlot('analysisBoardSlot', 'analysisBoardWrap', 560));
+                analysisResizeObserver.observe(slot);
+            }
+            buildAnalysisBoardGrid();
+        };
+
+        // --- SCREEN 4: POST-TEST TOP 15 RANKINGS & PUZZLE ANALYSIS ---
+        function buildTop15RankTableHtml(rankedList, myUsername) {
+            const top15 = rankedList.slice(0, 15);
+            const myKey = String(myUsername || '').trim().toLowerCase();
+            const myEntry = rankedList.find(r => String(r.username || '').trim().toLowerCase() === myKey) || null;
+            const isMeInTop15 = top15.some(r => String(r.username || '').trim().toLowerCase() === myKey);
+
+            const renderBadge = (rank) => {
+                if (rank === 1) return `<span class="inline-flex items-center justify-center w-7 h-7 rounded-full bg-yellow-100 text-yellow-700 font-bold text-xs border border-yellow-300"><i class="fas fa-crown text-[10px] mr-0.5"></i>1</span>`;
+                if (rank === 2) return `<span class="inline-flex items-center justify-center w-7 h-7 rounded-full bg-slate-200 text-slate-700 font-bold text-xs border border-slate-300">2</span>`;
+                if (rank === 3) return `<span class="inline-flex items-center justify-center w-7 h-7 rounded-full bg-orange-100 text-orange-700 font-bold text-xs border border-orange-300">3</span>`;
+                return `<span class="inline-flex items-center justify-center w-7 h-7 rounded-full bg-slate-50 text-slate-600 font-bold text-xs border border-slate-200">#${rank}</span>`;
+            };
+
+            const renderRow = (entry) => {
+                const isMe = String(entry.username || '').trim().toLowerCase() === myKey;
+                const sNum = Number(entry.score) || 0;
+                const tNum = Math.max(1, Number(entry.totalPuzzles) || 1);
+                const acc = Math.round((sNum / tNum) * 100);
+                const userObj = (window.allUsers || []).find(u => String(u.username || '').trim().toLowerCase() === String(entry.username || '').trim().toLowerCase());
+                const branchStr = userObj && userObj.branch ? userObj.branch : '';
+
+                return `
+                    <tr class="${isMe ? 'bg-brand-50 border-l-4 border-l-brand-600 font-bold' : 'hover:bg-slate-50'} transition-colors">
+                        <td class="px-4 py-3 whitespace-nowrap">${renderBadge(entry.rank)}</td>
+                        <td class="px-4 py-3 text-slate-800">
+                            <div class="flex items-center gap-2">
+                                <span>${escapeHtml(entry.username)}</span>
+                                ${isMe ? `<span class="bg-brand-600 text-white text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider">You</span>` : ''}
+                            </div>
+                            ${branchStr ? `<div class="text-[10px] font-normal text-slate-400">${escapeHtml(branchStr)}</div>` : ''}
+                        </td>
+                        <td class="px-4 py-3 font-bold ${isMe ? 'text-brand-600' : 'text-emerald-600'}">${sNum} / ${tNum}</td>
+                        <td class="px-4 py-3 text-xs font-bold text-slate-600">${acc}%</td>
+                        <td class="px-4 py-3 text-right font-mono text-xs text-slate-500">${formatDurationSec(entry.timeTakenSeconds)}</td>
+                    </tr>
+                `;
+            };
+
+            if (top15.length === 0) {
+                return `<tr><td colspan="5" class="px-6 py-8 text-center text-slate-400 italic text-xs md:text-sm">No rankings recorded yet.</td></tr>`;
+            }
+
+            let html = top15.map(renderRow).join('');
+            if (!isMeInTop15 && myEntry) {
+                html += `
+                    <tr class="bg-slate-50">
+                        <td colspan="5" class="px-4 py-1.5 text-center text-[10px] font-bold uppercase tracking-widest text-slate-400">Your Rank Position</td>
+                    </tr>
+                    ${renderRow(myEntry)}
+                `;
+            }
+            return html;
+        }
+
+        function buildStudentAnalysisCardsHtml(detailsList) {
+            const list = Array.isArray(detailsList) ? detailsList : [];
+            const filtered = list.map((d, idx) => ({ ...d, origIdx: idx, num: idx + 1 })).filter(d => {
+                if (analysisFilterMode === 'correct') return d.status === 'correct';
+                if (analysisFilterMode === 'wrong') return d.status !== 'correct';
+                return true;
+            });
+
+            if (list.length === 0) {
+                return `<div class="bg-white rounded-xl border border-slate-200 p-8 text-center text-slate-400 italic text-sm">You did not attend any puzzles before the test ended.</div>`;
+            }
+            if (filtered.length === 0) {
+                return `<div class="bg-white rounded-xl border border-slate-200 p-8 text-center text-slate-400 italic text-sm">No puzzles in this filter category.</div>`;
+            }
+
+            return filtered.map(d => {
+                const st = String(d.status || 'unanswered').toLowerCase();
+                const badge = st === 'correct'
+                    ? `<span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-700"><i class="fas fa-check-circle mr-1"></i>Correct (+1)</span>`
+                    : st === 'wrong'
+                    ? `<span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-red-100 text-red-600"><i class="fas fa-times-circle mr-1"></i>Wrong (0)</span>`
+                    : `<span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-500"><i class="fas fa-minus-circle mr-1"></i>${st === 'skipped' ? 'Skipped' : 'Not Attempted'} (0)</span>`;
+
+                const cardStyle = st === 'correct'
+                    ? 'border-emerald-200 bg-emerald-50/30'
+                    : st === 'wrong'
+                    ? 'border-red-200 bg-red-50/30'
+                    : 'border-slate-200 bg-white';
+
+                return `
+                    <div class="rounded-xl border ${cardStyle} p-4 flex flex-col sm:flex-row gap-4 items-center sm:items-start">
+                        <div class="w-32 flex-shrink-0 cursor-pointer hover:opacity-90 transition-opacity" onclick="openBigAnalysisBoard(${d.origIdx})" title="Click to Analyze on Big Board">
+                            ${renderStaticMiniBoardHtml(d.fen, 'max-w-[128px]')}
+                        </div>
+                        <div class="flex-grow min-w-0 w-full">
+                            <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                                <div class="font-bold text-slate-800 text-sm md:text-base">Puzzle #${d.num}: ${escapeHtml(d.title || 'Untitled')}</div>
+                                ${badge}
+                            </div>
+                            ${d.theme ? `<div class="inline-block text-[10px] font-bold bg-orange-50 text-brand-600 border border-orange-200 px-2 py-0.5 rounded-full mb-2">${escapeHtml(d.theme)}</div>` : ''}
+                            <div class="text-xs md:text-sm text-slate-600 space-y-1.5 bg-white/80 rounded-lg p-3 border border-slate-100 mb-3">
+                                <div><span class="font-bold text-slate-500">Correct Solution:</span> <span class="font-mono font-bold text-emerald-700">${escapeHtml(d.moves || '-')}</span></div>
+                                ${st === 'wrong' && d.wrongMove ? `<div><span class="font-bold text-red-600">Your Wrong Move:</span> <span class="font-mono font-bold text-red-600">${escapeHtml(d.wrongMove)}</span>${d.expectedMove ? ` <span class="text-slate-400 text-xs">(Expected: <span class="font-mono font-bold text-slate-600">${escapeHtml(d.expectedMove)}</span>)</span>` : ''}</div>` : ''}
+                            </div>
+                            <button type="button" onclick="openBigAnalysisBoard(${d.origIdx})" class="bg-brand-600 hover:bg-brand-700 text-white font-bold px-3.5 py-2 rounded-lg text-xs shadow-sm transition-colors inline-flex items-center gap-1.5">
+                                <i class="fas fa-chess-board"></i> Analyze on Big Board (Move Coins)
+                            </button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function renderPostTestResultsScreen(user, myResultRecord, endedByTimeout = false, blockedWithoutAttempt = false) {
+            const testTitle = getPuzzleTestDisplayTitle();
+            const ranked = rankResultsList(window.allTestResults || []);
+            const myKey = String(user.username || '').trim().toLowerCase();
+            const myRankedEntry = ranked.find(r => String(r.username || '').trim().toLowerCase() === myKey) || null;
+            const effectiveRec = myRankedEntry || myResultRecord || null;
+
+            let myDetails = [];
+            if (effectiveRec && effectiveRec.details) {
+                try {
+                    myDetails = Array.isArray(effectiveRec.details) ? effectiveRec.details : JSON.parse(effectiveRec.details || '[]');
+                } catch (e) { myDetails = []; }
+            }
+            window.currentStudentAnalysisDetails = myDetails;
+
+            const scoreNum = effectiveRec ? (Number(effectiveRec.score) || 0) : 0;
+            const totalNum = effectiveRec ? Math.max(1, Number(effectiveRec.totalPuzzles) || window.allocatedPuzzles.length || 1) : Math.max(1, window.allocatedPuzzles.length || 1);
+            const accPct = Math.round((scoreNum / totalNum) * 100);
+            const timeStr = effectiveRec ? formatDurationSec(effectiveRec.timeTakenSeconds) : '--:--';
+            const myRankLabel = myRankedEntry ? `#${myRankedEntry.rank}` : 'N/A';
+
+            const correctCount = myDetails.filter(d => d.status === 'correct').length;
+            const wrongCount = myDetails.filter(d => d.status !== 'correct').length;
+
+            const bannerTitle = blockedWithoutAttempt
+                ? `${escapeHtml(testTitle)} — Time Ended`
+                : `${escapeHtml(testTitle)} — Results & Analysis`;
+            const bannerSub = blockedWithoutAttempt
+                ? 'The scheduled test window has closed. Answering puzzles is now locked.'
+                : `Great effort, ${escapeHtml(user.username)}! Check the Top 15 leaderboard and analyze your puzzles on the big board.`;
+
+            const rankTabCls = resultTabMode === 'rank'
+                ? 'flex-1 py-2.5 px-4 rounded-lg text-xs md:text-sm font-bold bg-brand-600 text-white shadow-sm transition-all'
+                : 'flex-1 py-2.5 px-4 rounded-lg text-xs md:text-sm font-bold text-slate-600 hover:bg-slate-100 transition-all';
+            const analysisTabCls = resultTabMode === 'analysis'
+                ? 'flex-1 py-2.5 px-4 rounded-lg text-xs md:text-sm font-bold bg-brand-600 text-white shadow-sm transition-all'
+                : 'flex-1 py-2.5 px-4 rounded-lg text-xs md:text-sm font-bold text-slate-600 hover:bg-slate-100 transition-all';
+
+            const filterBtnCls = (mode) => analysisFilterMode === mode
+                ? 'px-3 py-1 rounded-full text-xs font-bold bg-brand-600 text-white shadow-sm'
+                : 'px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-600 hover:bg-slate-200';
+
+            document.getElementById('app').innerHTML = `
+                <div class="glass-panel w-full max-w-6xl rounded-2xl overflow-hidden fade-in shadow-2xl flex flex-col h-full border-0">
+                    ${renderHeaderHtml(user, '', false)}
+
+                    <div class="flex-grow p-4 md:p-6 bg-orange-50/30 overflow-y-auto">
+                        <div class="max-w-4xl mx-auto space-y-5">
+                            <div class="bg-white rounded-2xl border border-orange-200 shadow-sm p-5 md:p-6">
+                                <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                                    <div class="flex items-center gap-4">
+                                        <div class="w-14 h-14 rounded-2xl ${blockedWithoutAttempt ? 'bg-red-100 text-red-600' : 'bg-brand-500 text-white shadow-lg shadow-brand-500/25'} flex items-center justify-center text-2xl flex-shrink-0">
+                                            <i class="fas ${blockedWithoutAttempt ? 'fa-lock' : 'fa-trophy'}"></i>
+                                        </div>
+                                        <div>
+                                            <h3 class="text-lg md:text-2xl font-bold text-slate-800">${bannerTitle}</h3>
+                                            <p class="text-xs md:text-sm text-slate-500 mt-0.5">${bannerSub}</p>
+                                        </div>
+                                    </div>
+                                    <div class="flex flex-wrap gap-2">
+                                        <button type="button" onclick="refreshPostTestRankings()" class="bg-brand-50 hover:bg-brand-100 text-brand-700 border border-brand-200 font-bold px-3.5 py-2 rounded-lg text-xs transition-colors flex items-center gap-1.5">
+                                            <i class="fas fa-sync-alt"></i> Refresh Ranks
+                                        </button>
+                                        <button type="button" onclick="checkPuzzleTestAccessStatus()" class="bg-secondary-900 hover:bg-black text-white font-bold px-3.5 py-2 rounded-lg text-xs transition-colors flex items-center gap-1.5">
+                                            <i class="fas fa-home"></i> Check Portal Status
+                                        </button>
+                                    </div>
+                                </div>
+
+                                ${!blockedWithoutAttempt ? `
+                                <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-5 pt-5 border-t border-slate-100">
+                                    <div class="bg-amber-50 border border-amber-200 rounded-xl p-3 text-center">
+                                        <div class="text-[10px] font-bold uppercase text-amber-700">Your Rank</div>
+                                        <div class="text-2xl font-bold text-amber-600 mt-0.5">${myRankLabel}</div>
+                                    </div>
+                                    <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-center">
+                                        <div class="text-[10px] font-bold uppercase text-emerald-700">Score</div>
+                                        <div class="text-2xl font-bold text-emerald-600 mt-0.5">${scoreNum} / ${totalNum}</div>
+                                    </div>
+                                    <div class="bg-orange-50 border border-orange-200 rounded-xl p-3 text-center">
+                                        <div class="text-[10px] font-bold uppercase text-brand-700">Accuracy</div>
+                                        <div class="text-2xl font-bold text-brand-600 mt-0.5">${accPct}%</div>
+                                    </div>
+                                    <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 text-center">
+                                        <div class="text-[10px] font-bold uppercase text-slate-500">Time Taken</div>
+                                        <div class="text-2xl font-bold text-slate-800 mt-0.5 font-mono">${timeStr}</div>
+                                    </div>
+                                </div>
+                                ` : ''}
+                            </div>
+
+                            <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-1.5 flex gap-2">
+                                <button type="button" onclick="switchPostTestTab('rank')" class="${rankTabCls}">
+                                    <i class="fas fa-trophy mr-1.5"></i> Top 15 Rankings
+                                </button>
+                                <button type="button" onclick="switchPostTestTab('analysis')" class="${analysisTabCls}">
+                                    <i class="fas fa-chess-board mr-1.5"></i> My Puzzle Analysis (${myDetails.length})
+                                </button>
+                            </div>
+
+                            <div id="postTestRankPanel" class="${resultTabMode === 'rank' ? '' : 'hidden'} bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden fade-in">
+                                <div class="p-4 border-b border-orange-100 bg-orange-50/70 flex items-center justify-between">
+                                    <div class="font-bold text-slate-800 text-sm md:text-base flex items-center gap-2">
+                                        <i class="fas fa-medal text-yellow-500"></i> Top 15 Performers
+                                    </div>
+                                    <span class="text-[10px] font-bold uppercase tracking-wider bg-brand-100 text-brand-700 px-2.5 py-0.5 rounded-full">Top 15 Only</span>
+                                </div>
+                                <div class="overflow-x-auto">
+                                    <table class="w-full text-left text-xs md:text-sm text-slate-600">
+                                        <thead class="bg-slate-50 text-slate-500 font-semibold uppercase text-[10px] md:text-xs tracking-wider border-b border-slate-100">
+                                            <tr>
+                                                <th class="px-4 py-3">Rank</th>
+                                                <th class="px-4 py-3">Student</th>
+                                                <th class="px-4 py-3">Score</th>
+                                                <th class="px-4 py-3">Accuracy</th>
+                                                <th class="px-4 py-3 text-right">Time</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody class="divide-y divide-slate-100">
+                                            ${buildTop15RankTableHtml(ranked, user.username)}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+
+                            <div id="postTestAnalysisPanel" class="${resultTabMode === 'analysis' ? '' : 'hidden'} space-y-4 fade-in">
+                                <div class="bg-white rounded-xl border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
+                                    <div class="font-bold text-slate-800 text-sm md:text-base flex items-center gap-2">
+                                        <i class="fas fa-chart-pie text-brand-500"></i> Attended Puzzles Analysis
+                                    </div>
+                                    <div class="flex flex-wrap gap-2">
+                                        <button type="button" onclick="setAnalysisFilter('all')" class="${filterBtnCls('all')}">All (${myDetails.length})</button>
+                                        <button type="button" onclick="setAnalysisFilter('correct')" class="${filterBtnCls('correct')}">Correct (${correctCount})</button>
+                                        <button type="button" onclick="setAnalysisFilter('wrong')" class="${filterBtnCls('wrong')}">Wrong / Missed (${wrongCount})</button>
+                                    </div>
+                                </div>
+                                <div id="studentAnalysisList" class="space-y-3">
+                                    ${buildStudentAnalysisCardsHtml(myDetails)}
+                                </div>
+                            </div>
+
+                            <p class="text-xs text-slate-400 text-center pb-4">Your normal Student Portal will unlock automatically once Admin turns off Puzzle Test.</p>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        window.switchPostTestTab = function(tab) {
+            resultTabMode = tab;
+            const myRec = (window.allTestResults || []).find(r => String(r.username || '').trim().toLowerCase() === String(window.currentUser.username || '').trim().toLowerCase()) || null;
+            const blockedWithoutAttempt = !myRec && testEndTimeMs && Date.now() > testEndTimeMs;
+            renderPostTestResultsScreen(window.currentUser, myRec, false, blockedWithoutAttempt);
+        };
+
+        window.setAnalysisFilter = function(mode) {
+            analysisFilterMode = mode;
+            const myRec = (window.allTestResults || []).find(r => String(r.username || '').trim().toLowerCase() === String(window.currentUser.username || '').trim().toLowerCase()) || null;
+            const blockedWithoutAttempt = !myRec && testEndTimeMs && Date.now() > testEndTimeMs;
+            renderPostTestResultsScreen(window.currentUser, myRec, false, blockedWithoutAttempt);
+        };
+
+        window.refreshPostTestRankings = async function() {
+            showToast('Refreshing Top 15 rankings...', 'info');
+            const latestResults = await fetchPuzzleTestResults();
+            window.allTestResults = Array.isArray(latestResults) ? latestResults : [];
+            const myRec = window.allTestResults.find(r => String(r.username || '').trim().toLowerCase() === String(window.currentUser.username || '').trim().toLowerCase()) || null;
+            const blockedWithoutAttempt = !myRec && testEndTimeMs && Date.now() > testEndTimeMs;
+            renderPostTestResultsScreen(window.currentUser, myRec, false, blockedWithoutAttempt);
+        };
+
+        window.checkPuzzleTestAccessStatus = async function() {
+            showToast('Checking Puzzle Test status...', 'info');
+            const [users, settings] = await Promise.all([fetchUsers(), fetchSettings()]);
+            if (!Array.isArray(users) || !window.currentUser) return;
+            const freshUser = users.find(u => String(u.username).toLowerCase() === String(window.currentUser.username).toLowerCase());
+            if (!freshUser) {
+                window.location.href = ROUTES.login;
+                return;
+            }
+            if (!shouldAccessPuzzleTest(freshUser, settings || {})) {
+                stopLivePresenceTracking();
+                showToast('Puzzle Test ended. Returning to Student Portal...', 'success');
+                setTimeout(() => { window.location.replace(ROUTES.student); }, 500);
+            } else {
+                initPuzzleTestPage();
+            }
+        };
+
+        window.handleLogout = function() {
+            notifyPlayerLeft();
+            stopLivePresenceTracking();
+            if (testCountdownInterval) clearInterval(testCountdownInterval);
+            if (waitCountdownInterval) clearInterval(waitCountdownInterval);
+            if (waitEndCountdownInterval) clearInterval(waitEndCountdownInterval);
+            if (replyTimer) clearTimeout(replyTimer);
+            if (boardResizeObserver) boardResizeObserver.disconnect();
+            window.closeBigAnalysisModal();
+            cleanupActiveDrag();
+            window.currentUser = null;
+            sessionStorage.removeItem('cta_session_user');
+            showToast('Logged out', 'info');
+            setTimeout(() => { window.location.href = ROUTES.login; }, 300);
+        };
+
+        // --- LIVE TEST LAUNCHER ---
+        function startLivePuzzleTest() {
+            puzzleAttempts = window.allocatedPuzzles.map(p => ({
+                puzzleId: String(p.id),
+                title: p.title || 'Untitled Puzzle',
+                theme: p.theme || '',
+                fen: p.validatedFen,
+                moves: p.steps.map(s => s.san).join(' '),
+                status: 'pending',
+                wrongMove: '',
+                expectedMove: ''
+            }));
+
+            let startIdx = 0;
+            testStartedAtMs = Date.now();
+
+            const saved = loadLocalProgress();
+            if (saved && Array.isArray(saved.attempts) && saved.attempts.length === puzzleAttempts.length) {
+                const idsMatch = saved.attempts.every((a, i) => String(a.puzzleId) === String(puzzleAttempts[i].puzzleId));
+                if (idsMatch) {
+                    puzzleAttempts = saved.attempts;
+                    if (saved.startedAtMs) testStartedAtMs = saved.startedAtMs;
+                    const firstPending = puzzleAttempts.findIndex(a => a.status === 'pending');
+                    const firstSkipped = puzzleAttempts.findIndex(a => a.status === 'skipped');
+                    startIdx = firstPending >= 0 ? firstPending : (firstSkipped >= 0 ? firstSkipped : 0);
+                }
+            }
+
+            testCompleted = false;
+            document.getElementById('app').innerHTML = renderPuzzleShell(window.currentUser);
+            attachTestBoardAutoFit();
+            startLiveTestCountdown();
+            startLivePresenceTracking('playing');
+
+            if (getRemainingUnsolvedCount() === 0) {
+                finishAndSubmitPuzzleTest(false);
+            } else {
+                loadPuzzle(startIdx);
+            }
+        }
+
+        // --- PAGE INITIALIZATION ---
+        async function initPuzzleTestPage() {
+            if (testCountdownInterval) { clearInterval(testCountdownInterval); testCountdownInterval = null; }
+            if (waitCountdownInterval) { clearInterval(waitCountdownInterval); waitCountdownInterval = null; }
+            if (waitEndCountdownInterval) { clearInterval(waitEndCountdownInterval); waitEndCountdownInterval = null; }
+            stopLivePresenceTracking();
+
+            const rawSession = sessionStorage.getItem('cta_session_user');
+            if (!rawSession) {
+                window.location.href = ROUTES.login;
+                return;
+            }
+
+            let sessionUser;
+            try {
+                sessionUser = JSON.parse(rawSession);
+            } catch (e) {
+                sessionStorage.removeItem('cta_session_user');
+                window.location.href = ROUTES.login;
+                return;
+            }
+
+            if (sessionUser.role === 'admin') {
+                window.location.href = ROUTES.admin;
+                return;
+            }
+            if (sessionUser.status === 'tieup') {
+                window.location.href = ROUTES.tieup;
+                return;
+            }
+
+            const [users, settings, dbPuzzles, testResults] = await Promise.all([
+                fetchUsers(),
+                fetchSettings(),
+                fetchPuzzles(),
+                fetchPuzzleTestResults()
+            ]);
+
+            if (!Array.isArray(users)) {
+                document.getElementById('app').innerHTML = `
+                    <div class="glass-panel rounded-xl p-8 text-center max-w-md mx-auto">
+                        <i class="fas fa-wifi text-3xl text-red-500 mb-3"></i>
+                        <h2 class="font-bold text-lg text-slate-800 mb-2">Connection Error</h2>
+                        <p class="text-slate-500 text-sm mb-4">Unable to reach Academy Server.</p>
+                        <button onclick="initPuzzleTestPage()" class="bg-brand-600 hover:bg-brand-700 text-white font-bold px-5 py-2.5 rounded-lg text-sm">Retry</button>
+                    </div>
+                `;
+                return;
+            }
+
+            const freshUser = users.find(u => String(u.username).toLowerCase() === String(sessionUser.username).toLowerCase());
+            if (!freshUser || ['blocked', 'pending', 'rejected'].includes(freshUser.status)) {
+                sessionStorage.removeItem('cta_session_user');
+                window.location.href = ROUTES.login;
+                return;
+            }
+
+            if (!shouldAccessPuzzleTest(freshUser, settings || {})) {
+                window.location.replace(ROUTES.student);
+                return;
+            }
+
+            window.currentUser = freshUser;
+            window.allUsers = users;
+            window.testSettings = settings || {};
+            window.allTestResults = Array.isArray(testResults) ? testResults : [];
+            sessionStorage.setItem('cta_session_user', JSON.stringify(freshUser));
+
+            document.title = `Chess Titans Academy - ${getPuzzleTestDisplayTitle()}`;
+
+            let allocatedIds = [];
+            try {
+                const parsedIds = JSON.parse(window.testSettings.PuzzleTestPuzzleIds || '[]');
+                if (Array.isArray(parsedIds)) allocatedIds = parsedIds.map(String);
+            } catch (e) {
+                allocatedIds = String(window.testSettings.PuzzleTestPuzzleIds || '').split(',').map(s => s.trim()).filter(Boolean);
+            }
+
+            const dbList = Array.isArray(dbPuzzles) ? dbPuzzles : [];
+            const selectedRaw = allocatedIds.length > 0
+                ? allocatedIds.map(id => dbList.find(p => String(p.id) === String(id))).filter(Boolean)
+                : dbList;
+
+            window.allocatedPuzzles = selectedRaw.map(p => {
+                const check = validatePuzzleRecord(p.fen, p.moves);
+                if (!check.valid) return null;
+                return { ...p, validatedFen: check.fen, steps: check.steps };
+            }).filter(Boolean);
+
+            const startRaw = window.testSettings.PuzzleTestStartTime || '';
+            const endRaw = window.testSettings.PuzzleTestEndTime || '';
+            testStartTimeMs = startRaw ? new Date(startRaw).getTime() : null;
+            testEndTimeMs = endRaw ? new Date(endRaw).getTime() : null;
+            if (isNaN(testStartTimeMs)) testStartTimeMs = null;
+            if (isNaN(testEndTimeMs)) testEndTimeMs = null;
+            testWindowKey = `${startRaw || 'any'}_${endRaw || 'any'}`;
+
+            const liveData = await fetchLivePuzzlePlayers();
+            updateLiveCountUI(liveData && liveData.count ? liveData.count : 0);
+
+            const myKey = String(freshUser.username).trim().toLowerCase();
+            const existingSubmission = window.allTestResults.find(r =>
+                String(r.username || '').trim().toLowerCase() === myKey &&
+                (!r.testWindowKey || r.testWindowKey === testWindowKey)
+            );
+
+            if (existingSubmission) {
+                testCompleted = true;
+                if (testEndTimeMs && Date.now() < testEndTimeMs) {
+                    renderWaitingForEndTimeScreen(freshUser, existingSubmission);
+                } else {
+                    renderPostTestResultsScreen(freshUser, existingSubmission, false, false);
+                }
+                return;
+            }
+
+            if (window.allocatedPuzzles.length === 0) {
+                document.getElementById('app').innerHTML = `
+                    <div class="glass-panel w-full max-w-6xl rounded-2xl overflow-hidden fade-in shadow-2xl flex flex-col h-full border-0">
+                        ${renderHeaderHtml(freshUser)}
+                        <div class="flex-grow flex items-center justify-center p-6 bg-orange-50/30">
+                            <div class="bg-white rounded-2xl border border-orange-200 p-8 text-center max-w-md shadow-md">
+                                <i class="fas fa-chess-board text-4xl text-brand-500 mb-3"></i>
+                                <h3 class="font-bold text-lg text-slate-800 mb-2">Puzzles Not Allocated Yet</h3>
+                                <p class="text-sm text-slate-500 mb-5">Admin has not allocated puzzles for this test yet. Please check back shortly.</p>
+                                <button type="button" onclick="initPuzzleTestPage()" class="bg-brand-600 hover:bg-brand-700 text-white font-bold px-5 py-2.5 rounded-lg text-sm">Refresh</button>
+                            </div>
+                        </div>
+                    </div>
+                `;
+                return;
+            }
+
+            const nowMs = Date.now();
+
+            if (testStartTimeMs && nowMs < testStartTimeMs) {
+                renderWaitingForStartScreen(freshUser);
+                return;
+            }
+
+            if (testEndTimeMs && nowMs > testEndTimeMs) {
+                testCompleted = true;
+                const saved = loadLocalProgress();
+                if (saved && Array.isArray(saved.attempts) && saved.attempts.some(a => a.status !== 'pending')) {
+                    puzzleAttempts = saved.attempts;
+                    testStartedAtMs = saved.startedAtMs || nowMs;
+                    testCompleted = false;
+                    await finishAndSubmitPuzzleTest(true);
+                    return;
+                }
+                renderPostTestResultsScreen(freshUser, null, true, true);
+                return;
+            }
+
+            logActivityAPI(freshUser.username, 'Opened Puzzle Test', `Started ${getPuzzleTestDisplayTitle()} (${window.allocatedPuzzles.length} puzzles)`);
+            startLivePuzzleTest();
+        }
+
+        initPuzzleTestPage();
+    </script>
+</body>
+</html>
