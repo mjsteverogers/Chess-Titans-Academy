@@ -477,6 +477,15 @@
         .calendar-day.admin-interactive:hover { border-color: #f59e0b; background-color: #f0fdf4; }
         .calendar-mark { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background-color: #f59e0b; margin: 1px; }
         .calendar-mark-pending { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background-color: #f59e0b; margin: 1px; }
+
+        /* Floating Student Chatbox Styles */
+        .chat-fab-pulse {
+            box-shadow: 0 10px 25px -5px rgba(234, 88, 12, 0.45), 0 8px 10px -6px rgba(234, 88, 12, 0.3);
+        }
+        .chat-msg-text {
+            word-break: break-word;
+            white-space: pre-wrap;
+        }
     </style>
 </head>
 <body class="antialiased text-slate-800 flex flex-col overflow-hidden">
@@ -491,12 +500,14 @@
     </div>
 
     <div id="global-modals"></div>
+    <div id="student-chatbox-root"></div>
 
     <script>
         // --- API & ROUTE CONFIGURATION ---
         const API_URL = 'https://script.google.com/macros/s/AKfycbwGuzFWTTIcY9OhS-XlfhBNNUcmwhpRfCmKDepsgsatXYNobV-hAu9ZIzU_8sHVzgk9XQ/exec';
         const PIECE_IMG_BASE = 'https://chessboardjs.com/img/chesspieces/wikipedia/';
         const SOLUTION_BONUS_WINDOW_MS = 30 * 60 * 1000; // 30 minutes (+5 pts within 30 mins, +2 pts after 30 mins)
+        const CHAT_PAGE_SIZE = 15; // Load 15 messages per batch (scroll up to load older)
 
         const ROUTES = {
             login: 'index.html',
@@ -702,13 +713,25 @@
             return { isViewAll, baseTarget };
         }
 
-        // --- LEARN BOARD ELIGIBILITY & RANKING HELPERS ---
+        // --- LEARN BOARD & CHATBOX ELIGIBILITY HELPERS ---
         function isStudentEligibleForLearnBoard(u) {
             if (!u) return false;
             const st = String(u.status || '').trim().toLowerCase();
             const rl = String(u.role || '').trim().toLowerCase();
             const lv = String(u.level || '').trim().toLowerCase();
             return rl !== 'admin' && st === 'approved' && lv !== '' && lv !== 'unranked' && lv !== 'initial' && lv !== 'tournament puzzles';
+        }
+
+        // Chatbox only allowed for active (non-expired, non-unranked) Initial, Beginner, Intermediate, and Advance students
+        function isStudentEligibleForChatbox(u) {
+            if (!u) return false;
+            const st = String(u.status || '').trim().toLowerCase();
+            const rl = String(u.role || '').trim().toLowerCase();
+            const lv = String(u.level || '').trim().toLowerCase();
+            if (rl === 'admin') return false;
+            if (st !== 'approved') return false;
+            if (!lv || lv === 'unranked' || lv === 'exam' || lv === 'tournament puzzles') return false;
+            return lv === 'initial' || lv.includes('beginner') || lv.includes('intermediate') || lv.includes('advance');
         }
 
         function parseAwardedTaskKeys(learnBoardRecords, username) {
@@ -944,6 +967,7 @@
         let solutionWatchInterval = null;
         let puzzleTestScheduleInterval = null;
         let livePuzzleLockInterval = null;
+        let chatPollInterval = null;
         window.solutionYtPlayer = null;
         window.currentUser = null;
         window.cachedAllUsers = [];
@@ -957,6 +981,17 @@
         window.hasShownRankNotification = false;
         window.blindfoldBotTab = null;
         window.studentAttendanceRecords = [];
+        window.studentChatState = {
+            isOpen: false,
+            channel: 'personal',
+            messagesByChannel: { personal: [], general: [] },
+            hasMoreByChannel: { personal: false, general: false },
+            initializedByChannel: { personal: false, general: false },
+            loadingInitial: false,
+            loadingOlder: false,
+            sending: false,
+            pendingFile: null
+        };
 
         // --- DATA MANAGEMENT ---
         async function fetchUsers() { try { return await (await fetch(`${API_URL}?action=getUsers&t=${Date.now()}`)).json(); } catch (e) { return null; } }
@@ -968,6 +1003,29 @@
         async function fetchPuzzleBooks() { try { return await (await fetch(`${API_URL}?action=getPuzzleBooks&t=${Date.now()}`)).json(); } catch (e) { return []; } }
         async function fetchLearnBoard() { try { return await (await fetch(`${API_URL}?action=getLearnBoard&t=${Date.now()}`)).json(); } catch (e) { return []; } }
         async function fetchPuzzleTestResults() { try { return await (await fetch(`${API_URL}?action=getPuzzleTestResults&t=${Date.now()}`)).json(); } catch (e) { return []; } }
+
+        async function fetchChatMessagesAPI({ channel, student, viewer, viewerRole = 'student', limit = CHAT_PAGE_SIZE, beforeId = '', afterId = '' }) {
+            try {
+                const params = new URLSearchParams({
+                    action: 'getChatMessages',
+                    channel: channel || 'personal',
+                    student: student || '',
+                    viewer: viewer || '',
+                    viewerRole: viewerRole,
+                    limit: String(limit),
+                    t: String(Date.now())
+                });
+                if (beforeId) params.set('beforeId', beforeId);
+                if (afterId) params.set('afterId', afterId);
+                return await (await fetch(`${API_URL}?${params.toString()}`)).json();
+            } catch (e) {
+                return { success: false, messages: [], hasMore: false };
+            }
+        }
+
+        async function sendChatMessageAPI(payload) {
+            return await sendPostRequest({ action: 'sendChatMessage', ...payload });
+        }
 
         async function updateUserStatusAPI(username, status) { return await sendPostRequest({ action: 'updateStatus', username: username, status: status }); }
         async function uploadFileAPI(data) { return await sendPostRequest(data); }
@@ -1043,7 +1101,7 @@
                                 <span>${escapeHtml(entry.username)}</span>
                                 ${isMe ? `<span class="bg-brand-600 text-white text-[10px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider">You</span>` : ''}
                             </div>
-                            ${branchStr ? `<div class="text-[10px] font-normal text-slate-400">${escapeHtml(branchStr)}</div>` : ''}
+
                         </td>
                         <td class="px-4 py-3 font-bold ${isMe ? 'text-brand-600' : 'text-emerald-600'}">${sNum} / ${tNum}</td>
                         <td class="px-4 py-3 text-xs font-bold text-slate-600">${acc}%</td>
@@ -2765,7 +2823,571 @@
                 </div>
             </div>
             `;
+        }// --- STUDENT FLOATING CHATBOX CONTROLLER (LAZY LOAD + MEDIA ATTACHMENTS) ---
+        async function fetchChatDeltaAPI(channel, student, afterId, loadedIds) {
+            try {
+                const params = new URLSearchParams({
+                    action: 'getChatMessages',
+                    channel: channel || 'personal',
+                    student: student || '',
+                    viewer: student || '',
+                    viewerRole: 'student',
+                    limit: String(CHAT_PAGE_SIZE),
+                    t: String(Date.now())
+                });
+                if (afterId) params.set('afterId', afterId);
+                if (Array.isArray(loadedIds) && loadedIds.length > 0) {
+                    params.set('loadedIds', loadedIds.join(','));
+                }
+                return await (await fetch(`${API_URL}?${params.toString()}`)).json();
+            } catch (e) {
+                return { success: false, messages: [], removedIds: [] };
+            }
         }
+
+        function formatChatTime(isoStr) {
+            if (!isoStr) return '';
+            const d = new Date(isoStr);
+            if (isNaN(d.getTime())) return '';
+            const now = new Date();
+            const sameDay = d.toDateString() === now.toDateString();
+            if (sameDay) {
+                return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+            }
+            return d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ', ' + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+        }
+
+        function renderChatAttachmentHtml(msg, isMine) {
+            const fileUrl = String(msg.fileUrl || '').trim();
+            if (!fileUrl) return '';
+            const fileId = String(msg.fileId || '').trim();
+            const fileName = String(msg.fileName || 'Attachment').trim();
+            const mime = String(msg.fileType || '').toLowerCase();
+
+            const isImage = mime.startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp)$/i.test(fileName);
+            const isVideo = mime.startsWith('video/') || /\.(mp4|webm|mov|ogg|m4v)$/i.test(fileName);
+            const isPdf = mime.includes('pdf') || /\.pdf$/i.test(fileName);
+
+            if (isImage) {
+                const previewSrc = fileId
+                    ? `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=w600`
+                    : fileUrl;
+                return `
+                    <a href="${escapeHtml(fileUrl)}" target="_blank" rel="noopener noreferrer" class="block mt-1.5 rounded-lg overflow-hidden border ${isMine ? 'border-white/25 bg-black/10' : 'border-slate-200 bg-slate-50'}">
+                        <img src="${escapeHtml(previewSrc)}" alt="${escapeHtml(fileName)}" loading="lazy" class="max-h-44 w-full object-cover" onerror="this.style.display='none'; this.nextElementSibling.classList.remove('hidden');">
+                        <div class="hidden px-3 py-2 text-xs font-bold flex items-center gap-2">
+                            <i class="fas fa-image"></i> <span class="truncate">${escapeHtml(fileName)}</span>
+                        </div>
+                    </a>
+                `;
+            }
+
+            if (isVideo) {
+                return `
+                    <a href="${escapeHtml(fileUrl)}" target="_blank" rel="noopener noreferrer" class="mt-1.5 flex items-center gap-2.5 p-2.5 rounded-lg border transition-colors ${isMine ? 'bg-white/15 border-white/25 hover:bg-white/20 text-white' : 'bg-slate-50 border-slate-200 hover:bg-orange-50 text-slate-700'}">
+                        <div class="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${isMine ? 'bg-white/20 text-white' : 'bg-purple-100 text-purple-600'}">
+                            <i class="fas fa-video text-sm"></i>
+                        </div>
+                        <div class="min-w-0 flex-grow">
+                            <div class="text-xs font-bold truncate">${escapeHtml(fileName)}</div>
+                            <div class="text-[10px] opacity-75">Tap to watch video</div>
+                        </div>
+                        <i class="fas fa-external-link-alt text-xs opacity-75 flex-shrink-0"></i>
+                    </a>
+                `;
+            }
+
+            const iconClass = isPdf ? 'fa-file-pdf' : 'fa-file-alt';
+            const iconBg = isMine
+                ? 'bg-white/20 text-white'
+                : (isPdf ? 'bg-red-100 text-red-600' : 'bg-blue-100 text-blue-600');
+
+            return `
+                <a href="${escapeHtml(fileUrl)}" target="_blank" rel="noopener noreferrer" class="mt-1.5 flex items-center gap-2.5 p-2.5 rounded-lg border transition-colors ${isMine ? 'bg-white/15 border-white/25 hover:bg-white/20 text-white' : 'bg-slate-50 border-slate-200 hover:bg-orange-50 text-slate-700'}">
+                    <div class="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${iconBg}">
+                        <i class="fas ${iconClass} text-sm"></i>
+                    </div>
+                    <div class="min-w-0 flex-grow">
+                        <div class="text-xs font-bold truncate">${escapeHtml(fileName)}</div>
+                        <div class="text-[10px] opacity-75">${isPdf ? 'PDF Document' : 'Document File'}</div>
+                    </div>
+                    <i class="fas fa-download text-xs opacity-75 flex-shrink-0"></i>
+                </a>
+            `;
+        }
+
+        function renderStudentChatMessageBubble(msg) {
+            const user = window.currentUser;
+            const myKey = String((user && user.username) || '').trim().toLowerCase();
+            const isAdminSender = String(msg.senderRole || '').trim().toLowerCase() === 'admin';
+            const isMine = !isAdminSender && String(msg.sender || '').trim().toLowerCase() === myKey;
+            const senderDisplay = isAdminSender ? 'Admin (Coach)' : String(msg.sender || 'Student');
+            const senderBadge = isAdminSender
+                ? `<span class="inline-flex items-center gap-1 text-[10px] font-bold text-brand-600"><i class="fas fa-shield-alt text-[9px]"></i> ${escapeHtml(senderDisplay)}</span>`
+                : `<span class="text-[10px] font-bold ${isMine ? 'text-orange-100' : 'text-slate-600'}">${escapeHtml(senderDisplay)}${isMine ? ' (You)' : ''}</span>`;
+
+            const textHtml = msg.message
+                ? `<div class="chat-msg-text text-xs md:text-[13px] leading-relaxed">${escapeHtml(msg.message)}</div>`
+                : '';
+            const attachmentHtml = renderChatAttachmentHtml(msg, isMine);
+            const timeStr = formatChatTime(msg.timestamp);
+
+            return `
+                <div class="flex ${isMine ? 'justify-end' : 'justify-start'}" data-chat-id="${escapeHtml(msg.id)}">
+                    <div class="max-w-[84%] rounded-2xl px-3.5 py-2.5 shadow-sm ${isMine ? 'bg-brand-600 text-white rounded-br-sm' : 'bg-white text-slate-800 border border-slate-200 rounded-bl-sm'}">
+                        <div class="flex items-center justify-between gap-2 mb-1">
+                            ${senderBadge}
+                        </div>
+                        ${textHtml}
+                        ${attachmentHtml}
+                        <div class="text-[9px] mt-1 text-right ${isMine ? 'text-orange-100/90' : 'text-slate-400'}">${escapeHtml(timeStr)}</div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderStudentChatMessagesDOM(scrollMode = 'keep') {
+            const listEl = document.getElementById('studentChatMessagesList');
+            const olderBar = document.getElementById('studentChatOlderBar');
+            if (!listEl) return;
+
+            const st = window.studentChatState;
+            const ch = st.channel;
+            const msgs = st.messagesByChannel[ch] || [];
+            const hasMore = !!st.hasMoreByChannel[ch];
+
+            const prevScrollHeight = listEl.scrollHeight;
+            const prevScrollTop = listEl.scrollTop;
+
+            if (olderBar) {
+                if (st.loadingOlder) {
+                    olderBar.innerHTML = `<div class="inline-flex items-center gap-2 text-[11px] font-bold text-brand-600 bg-white border border-orange-100 px-3 py-1 rounded-full shadow-sm"><div class="loader w-3 h-3 border-2"></div> Loading older messages...</div>`;
+                    olderBar.classList.remove('hidden');
+                } else if (hasMore) {
+                    olderBar.innerHTML = `<button type="button" onclick="loadOlderStudentChatMessages()" class="text-[11px] font-bold text-brand-600 hover:text-brand-700 bg-white hover:bg-orange-50 border border-orange-200 px-3 py-1 rounded-full shadow-sm transition-colors"><i class="fas fa-arrow-up mr-1"></i> Scroll up or tap to load older messages</button>`;
+                    olderBar.classList.remove('hidden');
+                } else if (msgs.length > 0) {
+                    olderBar.innerHTML = `<span class="text-[10px] text-slate-400 font-medium">Beginning of conversation</span>`;
+                    olderBar.classList.remove('hidden');
+                } else {
+                    olderBar.classList.add('hidden');
+                }
+            }
+
+            if (st.loadingInitial && msgs.length === 0) {
+                listEl.innerHTML = `
+                    <div class="h-full flex flex-col items-center justify-center text-slate-400 py-10">
+                        <div class="loader mb-2"></div>
+                        <span class="text-xs font-medium">Loading recent messages...</span>
+                    </div>
+                `;
+                return;
+            }
+
+            if (msgs.length === 0) {
+                listEl.innerHTML = `
+                    <div class="h-full flex flex-col items-center justify-center text-center text-slate-400 px-6 py-10">
+                        <div class="w-12 h-12 rounded-full bg-orange-100 text-brand-500 flex items-center justify-center mb-3">
+                            <i class="fas ${ch === 'general' ? 'fa-bullhorn' : 'fa-comments'} text-lg"></i>
+                        </div>
+                        <div class="text-xs font-bold text-slate-600">${ch === 'general' ? 'Academy General Chat' : 'Direct Chat with Coach'}</div>
+                        <p class="text-[11px] text-slate-400 mt-1">Send text, photos, PDFs, documents, or videos below.</p>
+                    </div>
+                `;
+                return;
+            }
+
+            listEl.innerHTML = msgs.map(renderStudentChatMessageBubble).join('');
+
+            if (scrollMode === 'bottom') {
+                listEl.scrollTop = listEl.scrollHeight;
+            } else if (scrollMode === 'preserve') {
+                const diff = listEl.scrollHeight - prevScrollHeight;
+                listEl.scrollTop = Math.max(0, prevScrollTop + diff);
+            }
+        }
+
+        function initStudentChatbox(user, isExamModeActive) {
+            const root = document.getElementById('student-chatbox-root');
+            if (!root) return;
+
+            if (!user || isExamModeActive || !isStudentEligibleForChatbox(user)) {
+                stopStudentChatPolling();
+                window.studentChatState.isOpen = false;
+                root.innerHTML = '';
+                return;
+            }
+
+            if (document.getElementById('studentChatFab')) return;
+
+            root.innerHTML = `
+                <!-- FLOATING BOTTOM-RIGHT CHAT SYMBOL BUTTON -->
+                <button type="button" id="studentChatFab" onclick="toggleStudentChatbox()" aria-label="Open Chatbox" class="fixed bottom-5 right-5 z-[95] w-14 h-14 rounded-full bg-gradient-to-br from-brand-500 to-brand-600 hover:from-brand-600 hover:to-brand-700 text-white flex items-center justify-center chat-fab-pulse transition-transform hover:scale-105 active:scale-95 border-2 border-white">
+                    <i id="studentChatFabIcon" class="fas fa-comments text-2xl"></i>
+                </button>
+
+                <!-- FLOATING CHATBOX PANEL -->
+                <div id="studentChatPanel" class="hidden fixed bottom-22 right-4 left-4 sm:left-auto sm:right-5 sm:w-[390px] h-[72vh] max-h-[560px] z-[96] bg-white rounded-2xl shadow-2xl border border-orange-200 flex flex-col overflow-hidden fade-in" style="bottom: 5.25rem;">
+                    <!-- Header -->
+                    <div class="bg-secondary-900 px-4 py-3 text-white flex items-center justify-between flex-shrink-0">
+                        <div class="flex items-center gap-2.5 min-w-0">
+                            <div class="w-9 h-9 rounded-xl bg-brand-500 text-white flex items-center justify-center flex-shrink-0 shadow-sm">
+                                <i class="fas fa-comments"></i>
+                            </div>
+                            <div class="min-w-0">
+                                <div class="font-bold text-sm leading-tight truncate">Academy Chatbox</div>
+                                <div class="text-[10px] text-slate-300 truncate">${escapeHtml(user.username)} • ${escapeHtml(user.level || '')}</div>
+                            </div>
+                        </div>
+                        <button type="button" onclick="toggleStudentChatbox(false)" class="text-slate-300 hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition-colors" title="Close Chat">
+                            <i class="fas fa-times text-lg"></i>
+                        </button>
+                    </div>
+
+                    <!-- Channel Tabs: Personal & General -->
+                    <div class="p-2 bg-orange-50/70 border-b border-orange-100 flex gap-2 flex-shrink-0">
+                        <button type="button" id="studentChatTabPersonal" onclick="switchStudentChatChannel('personal')" class="flex-1 py-1.5 px-3 rounded-lg text-xs font-bold bg-brand-600 text-white shadow-sm transition-all flex items-center justify-center gap-1.5">
+                            <i class="fas fa-user-shield"></i> Personal (Admin)
+                        </button>
+                        <button type="button" id="studentChatTabGeneral" onclick="switchStudentChatChannel('general')" class="flex-1 py-1.5 px-3 rounded-lg text-xs font-bold bg-white text-slate-600 border border-slate-200 hover:bg-orange-50 transition-all flex items-center justify-center gap-1.5">
+                            <i class="fas fa-users"></i> General Chat
+                        </button>
+                    </div>
+
+                    <!-- Scrollable Messages Area (Lazy Loads Older on Scroll Up) -->
+                    <div id="studentChatScrollArea" class="flex-grow overflow-y-auto bg-orange-50/30 px-3 py-3 flex flex-col gap-2">
+                        <div id="studentChatOlderBar" class="hidden text-center pb-1"></div>
+                        <div id="studentChatMessagesList" class="flex flex-col gap-2.5 flex-grow"></div>
+                    </div>
+
+                    <!-- Selected File Preview Pill -->
+                    <div id="studentChatFilePreview" class="hidden px-3 py-2 bg-orange-50 border-t border-orange-200 flex items-center justify-between gap-2 flex-shrink-0">
+                        <div class="flex items-center gap-2 min-w-0 text-xs font-bold text-brand-700">
+                            <i id="studentChatFileIcon" class="fas fa-paperclip flex-shrink-0"></i>
+                            <span id="studentChatFileName" class="truncate"></span>
+                        </div>
+                        <button type="button" onclick="clearStudentChatFile()" class="text-red-500 hover:text-red-700 p-1 flex-shrink-0" title="Remove attachment">
+                            <i class="fas fa-times-circle"></i>
+                        </button>
+                    </div>
+
+                    <!-- Composer -->
+                    <form id="studentChatForm" onsubmit="handleSendStudentChat(event)" class="p-2.5 bg-white border-t border-slate-200 flex items-end gap-2 flex-shrink-0">
+                        <input type="file" id="studentChatFileInput" accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt" class="hidden" onchange="handleStudentChatFileSelect(event)">
+                        <button type="button" onclick="document.getElementById('studentChatFileInput').click()" class="w-10 h-10 rounded-xl bg-slate-100 hover:bg-orange-100 text-slate-600 hover:text-brand-600 flex items-center justify-center flex-shrink-0 transition-colors" title="Attach Photo, PDF, Document, or Video">
+                            <i class="fas fa-paperclip text-base"></i>
+                        </button>
+                        <textarea id="studentChatInput" rows="1" placeholder="Type a message..." onkeydown="handleStudentChatKeydown(event)" class="flex-grow resize-none max-h-24 border border-slate-200 focus:border-brand-500 rounded-xl px-3 py-2 text-xs md:text-sm outline-none bg-slate-50 focus:bg-white transition-colors"></textarea>
+                        <button type="submit" id="studentChatSendBtn" class="w-10 h-10 rounded-xl bg-brand-600 hover:bg-brand-700 text-white flex items-center justify-center flex-shrink-0 shadow-sm transition-colors" title="Send">
+                            <i class="fas fa-paper-plane text-sm"></i>
+                        </button>
+                    </form>
+                </div>
+            `;
+
+            const scrollArea = document.getElementById('studentChatScrollArea');
+            if (scrollArea) {
+                scrollArea.addEventListener('scroll', () => {
+                    const st = window.studentChatState;
+                    if (!st.isOpen || st.loadingOlder || st.loadingInitial) return;
+                    if (scrollArea.scrollTop <= 36 && st.hasMoreByChannel[st.channel]) {
+                        window.loadOlderStudentChatMessages();
+                    }
+                });
+            }
+        }
+
+        window.toggleStudentChatbox = function(forceState) {
+            const panel = document.getElementById('studentChatPanel');
+            const fabIcon = document.getElementById('studentChatFabIcon');
+            if (!panel) return;
+
+            const st = window.studentChatState;
+            const nextOpen = typeof forceState === 'boolean' ? forceState : !st.isOpen;
+            st.isOpen = nextOpen;
+
+            if (nextOpen) {
+                panel.classList.remove('hidden');
+                if (fabIcon) fabIcon.className = 'fas fa-times text-xl';
+                loadInitialStudentChatChannel(st.channel);
+                startStudentChatPolling();
+            } else {
+                panel.classList.add('hidden');
+                if (fabIcon) fabIcon.className = 'fas fa-comments text-2xl';
+                stopStudentChatPolling();
+            }
+        };
+
+        window.switchStudentChatChannel = function(channel) {
+            const st = window.studentChatState;
+            if (channel !== 'personal' && channel !== 'general') return;
+            st.channel = channel;
+
+            const btnP = document.getElementById('studentChatTabPersonal');
+            const btnG = document.getElementById('studentChatTabGeneral');
+            if (btnP && btnG) {
+                if (channel === 'personal') {
+                    btnP.className = 'flex-1 py-1.5 px-3 rounded-lg text-xs font-bold bg-brand-600 text-white shadow-sm transition-all flex items-center justify-center gap-1.5';
+                    btnG.className = 'flex-1 py-1.5 px-3 rounded-lg text-xs font-bold bg-white text-slate-600 border border-slate-200 hover:bg-orange-50 transition-all flex items-center justify-center gap-1.5';
+                } else {
+                    btnG.className = 'flex-1 py-1.5 px-3 rounded-lg text-xs font-bold bg-brand-600 text-white shadow-sm transition-all flex items-center justify-center gap-1.5';
+                    btnP.className = 'flex-1 py-1.5 px-3 rounded-lg text-xs font-bold bg-white text-slate-600 border border-slate-200 hover:bg-orange-50 transition-all flex items-center justify-center gap-1.5';
+                }
+            }
+
+            if (st.initializedByChannel[channel]) {
+                renderStudentChatMessagesDOM('bottom');
+                pollStudentChatUpdates();
+            } else {
+                loadInitialStudentChatChannel(channel);
+            }
+        };
+
+        async function loadInitialStudentChatChannel(channel) {
+            const user = window.currentUser;
+            if (!user) return;
+            const st = window.studentChatState;
+
+            if (st.initializedByChannel[channel]) {
+                renderStudentChatMessagesDOM('bottom');
+                pollStudentChatUpdates();
+                return;
+            }
+
+            st.loadingInitial = true;
+            renderStudentChatMessagesDOM('keep');
+
+            const res = await fetchChatMessagesAPI({
+                channel: channel,
+                student: user.username,
+                viewer: user.username,
+                viewerRole: 'student',
+                limit: CHAT_PAGE_SIZE
+            });
+
+            st.loadingInitial = false;
+            if (res && res.success) {
+                st.messagesByChannel[channel] = Array.isArray(res.messages) ? res.messages : [];
+                st.hasMoreByChannel[channel] = !!res.hasMore;
+                st.initializedByChannel[channel] = true;
+            }
+            if (st.channel === channel) {
+                renderStudentChatMessagesDOM('bottom');
+            }
+        }
+
+        window.loadOlderStudentChatMessages = async function() {
+            const user = window.currentUser;
+            const st = window.studentChatState;
+            const ch = st.channel;
+            if (!user || st.loadingOlder || !st.hasMoreByChannel[ch]) return;
+
+            const currentMsgs = st.messagesByChannel[ch] || [];
+            if (currentMsgs.length === 0) return;
+
+            const oldestId = currentMsgs[0].id;
+            st.loadingOlder = true;
+            renderStudentChatMessagesDOM('keep');
+
+            const res = await fetchChatMessagesAPI({
+                channel: ch,
+                student: user.username,
+                viewer: user.username,
+                viewerRole: 'student',
+                limit: CHAT_PAGE_SIZE,
+                beforeId: oldestId
+            });
+
+            st.loadingOlder = false;
+            if (res && res.success) {
+                const older = Array.isArray(res.messages) ? res.messages : [];
+                const existingIds = new Set(currentMsgs.map(m => String(m.id)));
+                const uniqueOlder = older.filter(m => !existingIds.has(String(m.id)));
+                st.messagesByChannel[ch] = uniqueOlder.concat(currentMsgs);
+                st.hasMoreByChannel[ch] = !!res.hasMore;
+            }
+            if (st.channel === ch) {
+                renderStudentChatMessagesDOM('preserve');
+            }
+        };
+
+        async function pollStudentChatUpdates() {
+            const user = window.currentUser;
+            const st = window.studentChatState;
+            if (!user || !st.isOpen || st.loadingInitial || st.loadingOlder || document.hidden) return;
+
+            const ch = st.channel;
+            const currentMsgs = st.messagesByChannel[ch] || [];
+            const lastId = currentMsgs.length > 0 ? currentMsgs[currentMsgs.length - 1].id : '';
+            const loadedIds = currentMsgs.map(m => String(m.id));
+
+            const res = await fetchChatDeltaAPI(ch, user.username, lastId, loadedIds);
+            if (!res || !res.success || st.channel !== ch) return;
+
+            let changed = false;
+            let updatedList = currentMsgs.slice();
+
+            if (Array.isArray(res.removedIds) && res.removedIds.length > 0) {
+                const remSet = new Set(res.removedIds.map(String));
+                const filtered = updatedList.filter(m => !remSet.has(String(m.id)));
+                if (filtered.length !== updatedList.length) {
+                    updatedList = filtered;
+                    changed = true;
+                }
+            }
+
+            if (Array.isArray(res.messages) && res.messages.length > 0) {
+                const existingIds = new Set(updatedList.map(m => String(m.id)));
+                const incoming = res.messages.filter(m => !existingIds.has(String(m.id)));
+                if (incoming.length > 0) {
+                    updatedList = updatedList.concat(incoming);
+                    changed = true;
+                }
+            }
+
+            if (changed) {
+                const scrollArea = document.getElementById('studentChatScrollArea');
+                const nearBottom = scrollArea
+                    ? (scrollArea.scrollHeight - scrollArea.scrollTop - scrollArea.clientHeight) < 80
+                    : true;
+                st.messagesByChannel[ch] = updatedList;
+                renderStudentChatMessagesDOM(nearBottom ? 'bottom' : 'keep');
+            }
+        }
+
+        function startStudentChatPolling() {
+            stopStudentChatPolling();
+            chatPollInterval = setInterval(pollStudentChatUpdates, 7000);
+        }
+
+        function stopStudentChatPolling() {
+            if (chatPollInterval) {
+                clearInterval(chatPollInterval);
+                chatPollInterval = null;
+            }
+        }
+
+        window.handleStudentChatKeydown = function(e) {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                const form = document.getElementById('studentChatForm');
+                if (form) form.requestSubmit();
+            }
+        };
+
+        window.handleStudentChatFileSelect = function(event) {
+            const file = event.target.files && event.target.files[0];
+            if (!file) return;
+
+            if (file.size > 15 * 1024 * 1024) {
+                showToast('File too large! Maximum attachment size is 15MB.', 'error');
+                event.target.value = '';
+                return;
+            }
+
+            window.studentChatState.pendingFile = file;
+            const preview = document.getElementById('studentChatFilePreview');
+            const nameEl = document.getElementById('studentChatFileName');
+            const iconEl = document.getElementById('studentChatFileIcon');
+
+            if (nameEl) nameEl.textContent = `${file.name} (${(file.size / (1024 * 1024)).toFixed(2)} MB)`;
+            if (iconEl) {
+                const mime = String(file.type || '').toLowerCase();
+                if (mime.startsWith('image/')) iconEl.className = 'fas fa-image flex-shrink-0 text-emerald-600';
+                else if (mime.startsWith('video/')) iconEl.className = 'fas fa-video flex-shrink-0 text-purple-600';
+                else if (mime.includes('pdf')) iconEl.className = 'fas fa-file-pdf flex-shrink-0 text-red-600';
+                else iconEl.className = 'fas fa-file-alt flex-shrink-0 text-blue-600';
+            }
+            if (preview) preview.classList.remove('hidden');
+        };
+
+        window.clearStudentChatFile = function() {
+            window.studentChatState.pendingFile = null;
+            const input = document.getElementById('studentChatFileInput');
+            const preview = document.getElementById('studentChatFilePreview');
+            if (input) input.value = '';
+            if (preview) preview.classList.add('hidden');
+        };
+
+        function readFileAsBase64(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    const result = String(e.target.result || '');
+                    const commaIdx = result.indexOf(',');
+                    resolve(commaIdx >= 0 ? result.substring(commaIdx + 1) : result);
+                };
+                reader.onerror = () => reject(new Error('Failed to read selected file.'));
+                reader.readAsDataURL(file);
+            });
+        }
+
+        window.handleSendStudentChat = async function(event) {
+            event.preventDefault();
+            const user = window.currentUser;
+            const st = window.studentChatState;
+            if (!user || st.sending) return;
+
+            const inputEl = document.getElementById('studentChatInput');
+            const sendBtn = document.getElementById('studentChatSendBtn');
+            const text = inputEl ? inputEl.value.trim() : '';
+            const file = st.pendingFile;
+
+            if (!text && !file) return;
+
+            st.sending = true;
+            if (sendBtn) {
+                sendBtn.disabled = true;
+                sendBtn.innerHTML = `<div class="loader w-4 h-4 border-2 border-white border-t-transparent"></div>`;
+            }
+
+            try {
+                let fileData = '';
+                let fileName = '';
+                let mimeType = '';
+                if (file) {
+                    showToast('Uploading attachment...', 'info');
+                    fileData = await readFileAsBase64(file);
+                    fileName = file.name;
+                    mimeType = file.type || 'application/octet-stream';
+                }
+
+                const ch = st.channel;
+                const res = await sendChatMessageAPI({
+                    channel: ch,
+                    sender: user.username,
+                    senderRole: 'student',
+                    recipient: ch === 'general' ? 'ALL' : 'ADMIN',
+                    message: text,
+                    fileData: fileData,
+                    fileName: fileName,
+                    mimeType: mimeType
+                });
+
+                if (res && res.success && res.messageObj) {
+                    if (inputEl) inputEl.value = '';
+                    window.clearStudentChatFile();
+
+                    const list = st.messagesByChannel[ch] || [];
+                    if (!list.some(m => String(m.id) === String(res.messageObj.id))) {
+                        list.push(res.messageObj);
+                    }
+                    st.messagesByChannel[ch] = list;
+                    st.initializedByChannel[ch] = true;
+                    renderStudentChatMessagesDOM('bottom');
+                } else {
+                    showToast((res && res.message) || 'Failed to send message.', 'error');
+                }
+            } catch (err) {
+                showToast('Error sending message: ' + err.message, 'error');
+            } finally {
+                st.sending = false;
+                if (sendBtn) {
+                    sendBtn.disabled = false;
+                    sendBtn.innerHTML = `<i class="fas fa-paper-plane text-sm"></i>`;
+                }
+            }
+        };
 
         // --- BLINDFOLD AI BOT TAB CONTROLLER ---
         window.openBlindfoldBot = function(username) {
@@ -2878,6 +3500,7 @@
             if (examTimerInterval) clearInterval(examTimerInterval);
             if (puzzleTestScheduleInterval) clearInterval(puzzleTestScheduleInterval);
             if (livePuzzleLockInterval) clearInterval(livePuzzleLockInterval);
+            stopStudentChatPolling();
             window.closeSolutionVideoModal(true);
             if (window.blindfoldBotTab && !window.blindfoldBotTab.closed) {
                 window.blindfoldBotTab.close();
@@ -2989,6 +3612,7 @@
                     if (examTimerInterval) clearInterval(examTimerInterval);
                     if (puzzleTestScheduleInterval) clearInterval(puzzleTestScheduleInterval);
                     if (livePuzzleLockInterval) clearInterval(livePuzzleLockInterval);
+                    stopStudentChatPolling();
                     if (window.blindfoldBotTab && !window.blindfoldBotTab.closed) {
                         window.blindfoldBotTab.close();
                     }
@@ -3030,6 +3654,10 @@
 
                 const activeExamsForUser = (exams || []).filter(e => e.level === freshUser.level);
                 const isExamModeActive = freshUser.level === 'Exam' || activeExamsForUser.length > 0;
+
+                // Mount floating Chatbox only for eligible active Initial / Beginner / Intermediate / Advance students
+                initStudentChatbox(freshUser, isExamModeActive);
+
                 if (!window.hasShownRankNotification && !isExamModeActive && isStudentEligibleForLearnBoard(freshUser) && window.cachedLearnBoardSummary) {
                     window.hasShownRankNotification = true;
                     window.showLearnBoardRankNotification();
@@ -3049,6 +3677,7 @@
                 if (examTimerInterval) clearInterval(examTimerInterval);
                 if (puzzleTestScheduleInterval) clearInterval(puzzleTestScheduleInterval);
                 if (livePuzzleLockInterval) clearInterval(livePuzzleLockInterval);
+                stopStudentChatPolling();
                 if (window.blindfoldBotTab && !window.blindfoldBotTab.closed) {
                     window.blindfoldBotTab.close();
                 }
