@@ -1,0 +1,1487 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Chess Titans Academy - Admin Chatbox</title>
+    <link rel="icon" href="image/logo.jpg">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: { sans: ['Outfit', 'sans-serif'], },
+                    colors: {
+                        brand: { 50: '#fff7ed', 100: '#ffedd5', 200: '#fed7aa', 500: '#f97316', 600: '#ea580c', 700: '#c2410c', 800: '#9a3412', 900: '#7c2d12', },
+                        secondary: { 900: '#1a1a1a', 800: '#262626', }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            background-color: #fff7ed;
+            background-image: linear-gradient(rgba(249, 115, 22, 0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(249, 115, 22, 0.05) 1px, transparent 1px);
+            background-size: 30px 30px;
+            height: 100vh; height: 100dvh;
+        }
+        .glass-panel {
+            background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(10px);
+            border: 1px solid rgba(249, 115, 22, 0.1);
+            box-shadow: 0 20px 25px -5px rgba(234, 88, 12, 0.1), 0 8px 10px -6px rgba(234, 88, 12, 0.1);
+        }
+        .fade-in { animation: fadeIn 0.4s cubic-bezier(0.4, 0, 0.2, 1); }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+        .loader {
+            border: 3px solid #f3f3f3; border-radius: 50%; border-top: 3px solid #ea580c;
+            width: 20px; height: 20px; animation: spin 1s linear infinite;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        .sidebar-transition { transition: transform 0.3s ease-in-out; }
+
+        .chat-msg-text {
+            word-break: break-word;
+            white-space: pre-wrap;
+        }
+    </style>
+</head>
+<body class="antialiased text-slate-800 flex flex-col overflow-hidden">
+
+    <div id="toast-container" class="fixed top-5 right-5 z-[9999] flex flex-col gap-2 pointer-events-none w-full max-w-xs px-4 md:px-0 ml-auto"></div>
+
+    <div id="app" class="flex-grow flex items-center justify-center p-4 w-full h-full relative">
+        <div class="text-brand-600 font-bold flex flex-col items-center">
+            <div class="loader mb-2 w-8 h-8 border-4"></div>
+            Connecting to Academy Server...
+        </div>
+    </div>
+
+    <div id="global-modals"></div>
+
+    <script>
+        // --- API & ROUTE CONFIGURATION ---
+        const API_URL = 'https://script.google.com/macros/s/AKfycbyW0lZ2aLAbb5fanko422446KyCg-Y5GovR_AfUDdw6jhKbe3BNV0-F3jQGOPd6msyIww/exec';
+        const CHAT_PAGE_SIZE = 15; // Lazy-load 15 messages per batch on scroll up
+        const CHAT_FAST_POLL_MS = 1500; // WhatsApp-speed 1.5s smart polling with CacheService version check
+
+        const ROUTES = {
+            login: 'index.html',
+            student: 'student.html',
+            adminDashboard: 'admin.html',
+            unrankedStudents: 'unranked.html',
+            expiredStudents: 'expired.html',
+            pendingStudents: 'pending.html',
+            adminAttendance: 'attendance.html',
+            puzzleTest: 'admin.html?view=puzzleTest',
+            initialStudents: 'initial.html',
+            attendanceApproval: 'attendance-approval.html',
+            chatbox: 'chatbox.html',
+            learnBoardRank: 'learn-board.html',
+            adminExams: 'exams.html',
+            puzzleBooks: 'puzzle-books.html',
+            academyTieup: 'tieup.html',
+            activityLogs: 'activity-logs.html'
+        };
+
+        window.currentUser = null;
+        window.cachedData = null;
+        let adminChatPollTimer = null;
+
+        window.adminChatState = {
+            activeMode: 'general', // 'general' | 'personal'
+            activeStudent: null,   // username string when activeMode === 'personal'
+            studentSearch: '',
+            levelFilter: 'all',
+            messagesByKey: {},     // { 'general': [...], 'personal:usernameLower': [...] }
+            hasMoreByKey: {},
+            initializedByKey: {},
+            versionByKey: {},
+            summaryVersion: '',
+            summary: { personal: {}, general: null },
+            loadingInitial: false,
+            loadingOlder: false,
+            pollingInFlight: false,
+            sendQueue: [],
+            isProcessingQueue: false,
+            pendingFile: null,
+            mobileView: 'list'     // 'list' | 'chat' on small screens
+        };
+
+        // --- ELIGIBILITY HELPER (ONLY ACTIVE INITIAL, BEGINNER, INTERMEDIATE, ADVANCE) ---
+        function isStudentEligibleForChatbox(u) {
+            if (!u) return false;
+            const st = String(u.status || '').trim().toLowerCase();
+            const rl = String(u.role || '').trim().toLowerCase();
+            const lv = String(u.level || '').trim().toLowerCase();
+            if (rl === 'admin') return false;
+            if (st !== 'approved') return false;
+            if (!lv || lv === 'unranked' || lv === 'exam' || lv === 'tournament puzzles') return false;
+            return lv === 'initial' || lv.includes('beginner') || lv.includes('intermediate') || lv.includes('advance');
+        }
+
+        function getLevelCategory(level) {
+            const lv = String(level || '').trim().toLowerCase();
+            if (lv === 'initial') return 'Initial';
+            if (lv.includes('beginner')) return 'Beginner';
+            if (lv.includes('intermediate')) return 'Intermediate';
+            if (lv.includes('advance')) return 'Advance';
+            return 'Other';
+        }
+
+        function escapeHtml(str) {
+            const amp = String.fromCharCode(38);
+            return String(str || '')
+                .replace(/&/g, amp + 'amp;')
+                .replace(/</g, amp + 'lt;')
+                .replace(/>/g, amp + 'gt;')
+                .replace(/"/g, amp + 'quot;')
+                .replace(/'/g, amp + '#39;');
+        }
+
+        function escapeJs(str) {
+            return String(str || '')
+                .replace(/\\/g, '\\\\')
+                .replace(/'/g, "\\'")
+                .replace(/"/g, '\\"')
+                .replace(/\r?\n/g, ' ');
+        }
+
+        function safeCssEscape(val) {
+            const s = String(val || '');
+            if (window.CSS && typeof window.CSS.escape === 'function') return window.CSS.escape(s);
+            return s.replace(/["\\]/g, '\\$&');
+        }
+
+        function getThreadKey(mode, studentName) {
+            if (mode === 'general') return 'general';
+            return 'personal:' + String(studentName || '').trim().toLowerCase();
+        }
+
+        function playAdminChatChime() {
+            try {
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                if (!AudioCtx) return;
+                const ctx = new AudioCtx();
+                const now = ctx.currentTime;
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(784, now);
+                osc.frequency.setValueAtTime(1046.5, now + 0.09);
+                gain.gain.setValueAtTime(0.001, now);
+                gain.gain.exponentialRampToValueAtTime(0.11, now + 0.02);
+                gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
+                osc.connect(gain);
+                gain.connect(ctx.destination);
+                osc.start(now);
+                osc.stop(now + 0.29);
+                setTimeout(() => { try { ctx.close(); } catch (e) {} }, 450);
+            } catch (e) {}
+        }
+
+        // --- DATA FETCHERS ---
+        async function fetchUsers() { try { return await (await fetch(`${API_URL}?action=getUsers&t=${Date.now()}`)).json(); } catch (e) { return null; } }
+        async function fetchSettings() { try { return await (await fetch(`${API_URL}?action=getSettings&t=${Date.now()}`)).json(); } catch (e) { return {}; } }
+        async function fetchAttendance() { try { return await (await fetch(`${API_URL}?action=getAttendance&t=${Date.now()}`)).json(); } catch (e) { return []; } }
+
+        async function fetchChatSummaryAPI(clientVer = '') {
+            try {
+                const params = new URLSearchParams({
+                    action: 'getChatSummary',
+                    t: String(Date.now())
+                });
+                if (clientVer) params.set('clientVer', clientVer);
+                return await (await fetch(`${API_URL}?${params.toString()}`)).json();
+            } catch (e) {
+                return { success: false, personal: {}, general: null };
+            }
+        }
+
+        async function fetchChatMessagesAPI({ channel, student = '', limit = CHAT_PAGE_SIZE, beforeId = '', afterId = '', loadedIds = [], clientVer = '' }) {
+            try {
+                const params = new URLSearchParams({
+                    action: 'getChatMessages',
+                    channel: channel || 'general',
+                    student: student || '',
+                    viewer: (window.currentUser && window.currentUser.username) || 'Admin',
+                    viewerRole: 'admin',
+                    limit: String(limit),
+                    t: String(Date.now())
+                });
+                if (beforeId) params.set('beforeId', beforeId);
+                if (afterId) params.set('afterId', afterId);
+                if (clientVer) params.set('clientVer', clientVer);
+                if (Array.isArray(loadedIds) && loadedIds.length > 0) {
+                    params.set('loadedIds', loadedIds.join(','));
+                }
+                return await (await fetch(`${API_URL}?${params.toString()}`)).json();
+            } catch (e) {
+                return { success: false, messages: [], hasMore: false, removedIds: [] };
+            }
+        }
+
+        async function sendPostRequest(data) {
+            try {
+                const response = await fetch(API_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                    body: JSON.stringify(data)
+                });
+                const text = await response.text();
+                try {
+                    return JSON.parse(text);
+                } catch (err) {
+                    return { success: false, message: "Server response was invalid or timed out." };
+                }
+            } catch (error) {
+                return { success: false, message: error.message };
+            }
+        }
+
+        async function sendChatMessageAPI(payload) {
+            return await sendPostRequest({ action: 'sendChatMessage', ...payload });
+        }
+
+        async function deleteChatMessageAPI(id) {
+            return await sendPostRequest({
+                action: 'deleteChatMessage',
+                id: id,
+                adminUsername: (window.currentUser && window.currentUser.username) || 'Admin'
+            });
+        }
+
+        // --- UI UTILITIES ---
+        function showToast(message, type = 'info') {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            const colors = {
+                success: 'bg-emerald-600 text-white border-l-4 border-emerald-800',
+                error: 'bg-red-500 text-white border-l-4 border-red-800',
+                info: 'bg-brand-600 text-white border-l-4 border-brand-800'
+            };
+            const icons = {
+                success: '<i class="fas fa-check-circle mr-2"></i>',
+                error: '<i class="fas fa-exclamation-triangle mr-2"></i>',
+                info: '<i class="fas fa-info-circle mr-2"></i>'
+            };
+            toast.className = `${colors[type]} px-4 py-3 md:px-6 md:py-4 rounded shadow-2xl transform transition-all duration-300 translate-x-full pointer-events-auto flex items-center font-medium text-sm md:text-base`;
+            toast.innerHTML = `${icons[type]} <span>${message}</span>`;
+            container.appendChild(toast);
+            requestAnimationFrame(() => toast.classList.remove('translate-x-full'));
+            setTimeout(() => {
+                toast.classList.add('translate-x-full', 'opacity-0');
+                setTimeout(() => toast.remove(), 300);
+            }, 3000);
+        }
+
+        function formatChatTime(isoStr) {
+            if (!isoStr) return '';
+            const d = new Date(isoStr);
+            if (isNaN(d.getTime())) return '';
+            const now = new Date();
+            if (d.toDateString() === now.toDateString()) {
+                return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+            }
+            return d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ', ' + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+        }
+
+        function formatShortRelative(isoStr) {
+            if (!isoStr) return '';
+            const d = new Date(isoStr);
+            if (isNaN(d.getTime())) return '';
+            const now = new Date();
+            if (d.toDateString() === now.toDateString()) {
+                return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+            }
+            return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+        }
+
+        // --- SIDEBAR COUNTS & GENERATOR (IDENTICAL TO ADMIN.HTML) ---
+        function getSidebarCounts(data) {
+            const users = data.users || [];
+            const settings = data.settings || {};
+            const attendanceData = data.attendance || [];
+
+            const pendingUsers = users.filter(u => u.status === 'pending');
+            const allStudents = users.filter(u => ['approved', 'blocked', 'expired', 'tieup', 'tieup_blocked'].includes(u.status) && u.role !== 'admin');
+            const tieupCount = allStudents.filter(u => u.status === 'tieup' || u.status === 'tieup_blocked').length;
+            const unrankedCount = allStudents.filter(u => (!u.level || u.level === 'Unranked') && u.status !== 'tieup' && u.status !== 'tieup_blocked').length;
+            const initialCount = allStudents.filter(u => String(u.level || '').trim().toLowerCase() === 'initial').length;
+            const expiredCount = users.filter(u => u.status === 'expired').length;
+            const pendingCount = pendingUsers.length;
+            const pendingAttCount = attendanceData.filter(a => a.status === 'pending').length;
+            const puzzleTestActive = String(settings.PuzzleTestEnabled || '').trim().toLowerCase() === 'true';
+
+            return { unrankedCount, expiredCount, pendingCount, pendingAttCount, initialCount, tieupCount, puzzleTestActive };
+        }
+
+        function getAdminSidebar(activeTab, unrankedCount, expiredCount, pendingCount, pendingAttCount = 0, initialCount = 0, tieupCount = 0, puzzleTestActive = false) {
+            const expiredBadge = expiredCount > 0 ? `<span class="ml-auto bg-red-500 text-white text-[10px] px-2 py-0.5 rounded-full font-bold shadow-sm">${expiredCount}</span>` : '';
+            const pendingBadge = pendingCount > 0 ? `<span class="ml-auto bg-orange-500 text-white text-[10px] px-2 py-0.5 rounded-full font-bold shadow-sm">${pendingCount}</span>` : '';
+            const unrankedBadge = unrankedCount > 0 ? `<span class="ml-auto bg-brand-500 text-white text-[10px] px-2 py-0.5 rounded-full font-bold shadow-sm">${unrankedCount}</span>` : '';
+            const initialBadge = initialCount > 0 ? `<span class="ml-auto bg-emerald-500 text-white text-[10px] px-2 py-0.5 rounded-full font-bold shadow-sm">${initialCount}</span>` : '';
+            const attBadge = pendingAttCount > 0 ? `<span class="ml-auto bg-blue-500 text-white text-[10px] px-2 py-0.5 rounded-full font-bold shadow-sm">${pendingAttCount}</span>` : '';
+            const tieupBadge = tieupCount > 0 ? `<span class="ml-auto bg-red-600 text-white text-[10px] px-2 py-0.5 rounded-full font-bold shadow-sm">${tieupCount}</span>` : '';
+            const puzzleTestBadge = puzzleTestActive ? `<span class="ml-auto bg-emerald-500 text-white text-[10px] px-2 py-0.5 rounded-full font-bold shadow-sm">ON</span>` : '';
+
+            const tabs = [
+                { id: 'adminDashboard', icon: 'fa-users-cog', label: 'Dashboard', badge: '' },
+                { id: 'unrankedStudents', icon: 'fa-user-tag', label: 'Unranked Students', badge: unrankedBadge },
+                { id: 'expiredStudents', icon: 'fa-clock', label: 'Plan Expired Students', badge: expiredBadge },
+                { id: 'pendingStudents', icon: 'fa-user-clock', label: 'Pending Students', badge: pendingBadge },
+                { id: 'adminAttendance', icon: 'fa-calendar-check', label: 'Student Attendance', badge: '' },
+                { id: 'puzzleTest', icon: 'fa-puzzle-piece', label: 'Puzzle Test', badge: puzzleTestBadge },
+                { id: 'initialStudents', icon: 'fa-chess-pawn', label: 'Initial Grade Students', badge: initialBadge },
+                { id: 'attendanceApproval', icon: 'fa-check-double', label: 'Attendance Approval', badge: attBadge },
+                { id: 'chatbox', icon: 'fa-comments', label: 'Chatbox', badge: '' },
+                { id: 'learnBoardRank', icon: 'fa-trophy', label: 'Learn Board Rank', badge: '' },
+                { id: 'adminExams', icon: 'fa-file-signature', label: 'Manage Exams', badge: '' },
+                { id: 'puzzleBooks', icon: 'fa-book-open', label: 'Puzzle Book Upload', badge: '' },
+                { id: 'academyTieup', icon: 'fa-handshake', label: 'Academy Tie-up', badge: tieupBadge },
+                { id: 'activityLogs', icon: 'fa-history', label: 'Activity Logs', badge: '' }
+            ];
+
+            const navItems = tabs.map(t => {
+                const isActive = activeTab === t.id;
+                const baseClass = "w-full text-left px-4 py-3 rounded-lg flex items-center gap-3 transition-colors mt-1";
+                if (isActive) return `<div class="${baseClass} bg-brand-600 text-white shadow-lg"><i class="fas ${t.icon} w-5 text-center"></i> <span>${t.label}</span> ${t.badge}</div>`;
+                return `<button onclick="navigateTo('${t.id}')" class="${baseClass} text-slate-400 hover:bg-white/5 hover:text-white"><i class="fas ${t.icon} w-5 text-center"></i> <span>${t.label}</span> ${t.badge}</button>`;
+            }).join('');
+
+            return `
+                <div id="adminSidebar" class="w-64 bg-secondary-900 text-slate-300 flex-shrink-0 flex flex-col absolute inset-y-0 left-0 transform -translate-x-full md:relative md:translate-x-0 z-50 sidebar-transition h-full border-r border-slate-800">
+                    <div class="absolute inset-0 opacity-5" style="background-image: radial-gradient(#fff 1px, transparent 1px); background-size: 20px 20px;"></div>
+                    <div class="p-6 border-b border-white/10 relative z-10 flex justify-between items-center">
+                        <div class="flex items-center gap-3 text-white">
+                            <div class="bg-brand-500 w-8 h-8 rounded flex items-center justify-center text-secondary-900"><i class="fas fa-chess-queen"></i></div>
+                            <span class="font-bold text-lg tracking-wide">TitansAdmin</span>
+                        </div>
+                        <button onclick="toggleSidebar()" class="md:hidden text-white p-2"><i class="fas fa-times text-xl"></i></button>
+                    </div>
+                    <nav class="flex-grow p-4 space-y-1 relative z-10 overflow-y-auto">
+                        <div class="px-4 py-2 text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Management</div>
+                        ${navItems}
+                    </nav>
+                    <div class="p-4 border-t border-white/10 relative z-10">
+                        <button onclick="handleLogout()" class="w-full px-4 py-2 border border-slate-700 hover:bg-red-500/20 hover:text-red-400 hover:border-red-500/50 text-slate-400 rounded-lg transition-all flex items-center justify-center gap-2"><i class="fas fa-sign-out-alt"></i> Logout</button>
+                    </div>
+                </div>
+            `;
+        }
+
+        // --- CHAT RENDERERS ---
+        function getEligibleChatStudents() {
+            const users = (window.cachedData && window.cachedData.users) || [];
+            const eligible = users.filter(isStudentEligibleForChatbox);
+            const summaryPersonal = (window.adminChatState.summary && window.adminChatState.summary.personal) || {};
+
+            eligible.sort((a, b) => {
+                const aInfo = summaryPersonal[String(a.username || '').trim().toLowerCase()];
+                const bInfo = summaryPersonal[String(b.username || '').trim().toLowerCase()];
+                const aTs = aInfo && aInfo.lastTimestamp ? new Date(aInfo.lastTimestamp).getTime() : 0;
+                const bTs = bInfo && bInfo.lastTimestamp ? new Date(bInfo.lastTimestamp).getTime() : 0;
+                if (bTs !== aTs) return bTs - aTs;
+                return String(a.username || '').localeCompare(String(b.username || ''));
+            });
+            return eligible;
+        }
+
+        function renderAdminChatStudentListDOM() {
+            const listEl = document.getElementById('adminChatDirectoryList');
+            if (!listEl) return;
+
+            const st = window.adminChatState;
+            const eligible = getEligibleChatStudents();
+            const q = String(st.studentSearch || '').trim().toLowerCase();
+            const lvlFilter = st.levelFilter || 'all';
+            const summaryPersonal = (st.summary && st.summary.personal) || {};
+            const summaryGeneral = (st.summary && st.summary.general) || null;
+
+            const filtered = eligible.filter(u => {
+                const cat = getLevelCategory(u.level);
+                if (lvlFilter !== 'all' && cat !== lvlFilter) return false;
+                if (q) {
+                    const hay = `${u.username} ${u.level || ''} ${u.branch || ''} ${u.phone || ''}`.toLowerCase();
+                    if (!hay.includes(q)) return false;
+                }
+                return true;
+            });
+
+            const isGeneralSelected = st.activeMode === 'general';
+            const genPreview = summaryGeneral && summaryGeneral.lastMessage
+                ? summaryGeneral.lastMessage
+                : 'Broadcast to Initial, Beginner, Intermediate & Advance';
+            const genTime = summaryGeneral && summaryGeneral.lastTimestamp
+                ? formatShortRelative(summaryGeneral.lastTimestamp)
+                : '';
+
+            let html = `
+                <button type="button" onclick="selectAdminChatGeneral()" class="w-full text-left p-3.5 border-b border-slate-100 flex items-center gap-3 transition-colors ${isGeneralSelected ? 'bg-brand-50 border-l-4 border-l-brand-600' : 'hover:bg-slate-50'}">
+                    <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-brand-500 to-brand-600 text-white flex items-center justify-center flex-shrink-0 shadow-sm">
+                        <i class="fas fa-bullhorn text-base"></i>
+                    </div>
+                    <div class="min-w-0 flex-grow">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="font-bold text-slate-800 text-sm truncate">General Chat (All Eligible)</span>
+                            ${genTime ? `<span class="text-[10px] text-slate-400 flex-shrink-0">${escapeHtml(genTime)}</span>` : ''}
+                        </div>
+                        <div class="text-[11px] text-slate-500 truncate mt-0.5">${escapeHtml(genPreview)}</div>
+                    </div>
+                </button>
+                <div class="px-3.5 py-2 bg-slate-50 border-b border-slate-100 text-[10px] font-bold uppercase tracking-wider text-slate-400 flex items-center justify-between">
+                    <span>Personal Chats (${filtered.length})</span>
+                    <span>Active Levels Only</span>
+                </div>
+            `;
+
+            if (filtered.length === 0) {
+                html += `<div class="p-6 text-center text-xs text-slate-400 italic">No eligible active students match your search.</div>`;
+            } else {
+                html += filtered.map(u => {
+                    const key = String(u.username || '').trim().toLowerCase();
+                    const isSelected = st.activeMode === 'personal' && String(st.activeStudent || '').trim().toLowerCase() === key;
+                    const info = summaryPersonal[key];
+                    const lastPreview = info && info.lastMessage
+                        ? `${info.lastSenderRole === 'admin' ? 'You: ' : ''}${info.lastMessage}`
+                        : `${u.level}${u.branch ? ' • ' + u.branch : ''}`;
+                    const lastTime = info && info.lastTimestamp ? formatShortRelative(info.lastTimestamp) : '';
+                    const msgCount = info && info.totalCount ? info.totalCount : 0;
+                    const initialLetter = String(u.username || 'S').charAt(0).toUpperCase();
+
+                    return `
+                        <button type="button" onclick="selectAdminChatStudent('${escapeJs(u.username)}')" class="w-full text-left p-3.5 border-b border-slate-100 flex items-center gap-3 transition-colors ${isSelected ? 'bg-brand-50 border-l-4 border-l-brand-600' : 'hover:bg-slate-50'}">
+                            <div class="w-10 h-10 rounded-full ${isSelected ? 'bg-brand-600 text-white' : 'bg-orange-100 text-brand-700'} font-bold text-sm flex items-center justify-center flex-shrink-0">
+                                ${escapeHtml(initialLetter)}
+                            </div>
+                            <div class="min-w-0 flex-grow">
+                                <div class="flex items-center justify-between gap-2">
+                                    <span class="font-bold text-slate-800 text-sm truncate">${escapeHtml(u.username)}</span>
+                                    ${lastTime ? `<span class="text-[10px] text-slate-400 flex-shrink-0">${escapeHtml(lastTime)}</span>` : ''}
+                                </div>
+                                <div class="flex items-center justify-between gap-2 mt-0.5">
+                                    <span class="text-[11px] text-slate-500 truncate">${escapeHtml(lastPreview)}</span>
+                                    ${msgCount > 0 ? `<span class="text-[10px] font-bold bg-brand-100 text-brand-700 px-1.5 py-0.5 rounded-full flex-shrink-0">${msgCount}</span>` : ''}
+                                </div>
+                                <div class="text-[10px] text-slate-400 mt-0.5 truncate">${escapeHtml(u.level || '')}${u.branch ? ' • ' + escapeHtml(u.branch) : ''}</div>
+                            </div>
+                        </button>
+                    `;
+                }).join('');
+            }
+
+            listEl.innerHTML = html;
+        }
+
+        function renderChatAttachmentHtml(msg, isMine) {
+            const fileUrl = String(msg.fileUrl || '').trim();
+            const localPreview = String(msg.localPreviewUrl || '').trim();
+            const fileName = String(msg.fileName || '').trim();
+            if (!fileUrl && !localPreview && !fileName) return '';
+
+            const fileId = String(msg.fileId || '').trim();
+            const safeName = fileName || 'Attachment';
+            const mime = String(msg.fileType || '').toLowerCase();
+
+            const isImage = mime.startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp)$/i.test(safeName);
+            const isVideo = mime.startsWith('video/') || /\.(mp4|webm|mov|ogg|m4v)$/i.test(safeName);
+            const isPdf = mime.includes('pdf') || /\.pdf$/i.test(safeName);
+
+            if (!fileUrl && localPreview && isImage) {
+                return `
+                    <div class="mt-1.5 rounded-lg overflow-hidden border border-white/25 bg-black/10 relative">
+                        <img src="${escapeHtml(localPreview)}" alt="${escapeHtml(safeName)}" class="max-h-52 w-full object-cover opacity-80">
+                        <div class="absolute bottom-1.5 right-1.5 bg-black/60 text-white text-[10px] px-2 py-0.5 rounded-full font-bold">
+                            <i class="fas fa-spinner fa-spin mr-1"></i> Uploading...
+                        </div>
+                    </div>
+                `;
+            }
+
+            if (!fileUrl) {
+                return `
+                    <div class="mt-1.5 flex items-center gap-2.5 p-2.5 rounded-lg border bg-white/15 border-white/25 text-white">
+                        <div class="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 bg-white/20">
+                            <i class="fas fa-spinner fa-spin text-sm"></i>
+                        </div>
+                        <div class="min-w-0 flex-grow">
+                            <div class="text-xs font-bold truncate">${escapeHtml(safeName)}</div>
+                            <div class="text-[10px] opacity-80">Uploading file...</div>
+                        </div>
+                    </div>
+                `;
+            }
+
+            if (isImage) {
+                const previewSrc = fileId
+                    ? `https://drive.google.com/thumbnail?id=${encodeURIComponent(fileId)}&sz=w600`
+                    : fileUrl;
+                return `
+                    <a href="${escapeHtml(fileUrl)}" target="_blank" rel="noopener noreferrer" class="block mt-1.5 rounded-lg overflow-hidden border ${isMine ? 'border-white/25 bg-black/10' : 'border-slate-200 bg-slate-50'}">
+                        <img src="${escapeHtml(previewSrc)}" alt="${escapeHtml(safeName)}" loading="lazy" class="max-h-52 w-full object-cover" onerror="this.style.display='none'; this.nextElementSibling.classList.remove('hidden');">
+                        <div class="hidden px-3 py-2 text-xs font-bold flex items-center gap-2">
+                            <i class="fas fa-image"></i> <span class="truncate">${escapeHtml(safeName)}</span>
+                        </div>
+                    </a>
+                `;
+            }
+
+            if (isVideo) {
+                return `
+                    <a href="${escapeHtml(fileUrl)}" target="_blank" rel="noopener noreferrer" class="mt-1.5 flex items-center gap-2.5 p-2.5 rounded-lg border transition-colors ${isMine ? 'bg-white/15 border-white/25 hover:bg-white/20 text-white' : 'bg-slate-50 border-slate-200 hover:bg-orange-50 text-slate-700'}">
+                        <div class="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${isMine ? 'bg-white/20 text-white' : 'bg-purple-100 text-purple-600'}">
+                            <i class="fas fa-video text-sm"></i>
+                        </div>
+                        <div class="min-w-0 flex-grow">
+                            <div class="text-xs font-bold truncate">${escapeHtml(safeName)}</div>
+                            <div class="text-[10px] opacity-75">Open video</div>
+                        </div>
+                        <i class="fas fa-external-link-alt text-xs opacity-75 flex-shrink-0"></i>
+                    </a>
+                `;
+            }
+
+            const iconClass = isPdf ? 'fa-file-pdf' : 'fa-file-alt';
+            const iconBg = isMine
+                ? 'bg-white/20 text-white'
+                : (isPdf ? 'bg-red-100 text-red-600' : 'bg-blue-100 text-blue-600');
+
+            return `
+                <a href="${escapeHtml(fileUrl)}" target="_blank" rel="noopener noreferrer" class="mt-1.5 flex items-center gap-2.5 p-2.5 rounded-lg border transition-colors ${isMine ? 'bg-white/15 border-white/25 hover:bg-white/20 text-white' : 'bg-slate-50 border-slate-200 hover:bg-orange-50 text-slate-700'}">
+                    <div class="w-8 h-8 rounded-lg flex items-center justify-center flex-shrink-0 ${iconBg}">
+                        <i class="fas ${iconClass} text-sm"></i>
+                    </div>
+                    <div class="min-w-0 flex-grow">
+                        <div class="text-xs font-bold truncate">${escapeHtml(safeName)}</div>
+                        <div class="text-[10px] opacity-75">${isPdf ? 'PDF Document' : 'Document File'}</div>
+                    </div>
+                    <i class="fas fa-download text-xs opacity-75 flex-shrink-0"></i>
+                </a>
+            `;
+        }
+
+        function renderAdminChatMessageBubble(msg) {
+            const isAdminSender = String(msg.senderRole || '').trim().toLowerCase() === 'admin';
+            const senderLabel = isAdminSender
+                ? `${msg.sender || 'Admin'} (Admin)`
+                : String(msg.sender || 'Student');
+            const isTemp = String(msg.id || '').startsWith('tmp_');
+
+            const textHtml = msg.message
+                ? `<div class="chat-msg-text text-xs md:text-sm leading-relaxed">${escapeHtml(msg.message)}</div>`
+                : '';
+            const attachmentHtml = renderChatAttachmentHtml(msg, isAdminSender);
+            const timeStr = formatChatTime(msg.timestamp);
+
+            let statusTickHtml = '';
+            if (isAdminSender) {
+                if (msg._status === 'sending') {
+                    statusTickHtml = ` <i class="far fa-clock ml-1 opacity-80" title="Sending..."></i>`;
+                } else if (msg._status === 'failed') {
+                    statusTickHtml = ` <i class="fas fa-exclamation-circle ml-1 text-yellow-200" title="Failed to send"></i>`;
+                } else {
+                    statusTickHtml = ` <i class="fas fa-check-double ml-1 text-orange-100" title="Delivered"></i>`;
+                }
+            }
+
+            const deleteBtnHtml = isTemp
+                ? ''
+                : `<button type="button" onclick="handleDeleteAdminChatMessage('${escapeJs(msg.id)}', this)" title="Delete message for both Student and Admin" class="${isAdminSender ? 'text-orange-100/80 hover:text-white' : 'text-slate-400 hover:text-red-500'} text-xs p-0.5 transition-colors"><i class="fas fa-trash-alt"></i></button>`;
+
+            return `
+                <div class="flex ${isAdminSender ? 'justify-end' : 'justify-start'} group" data-chat-id="${escapeHtml(msg.id)}">
+                    <div class="max-w-[82%] md:max-w-[70%] rounded-2xl px-4 py-2.5 shadow-sm ${isAdminSender ? 'bg-brand-600 text-white rounded-br-sm' : 'bg-white text-slate-800 border border-slate-200 rounded-bl-sm'} ${msg._status === 'failed' ? 'ring-2 ring-red-400' : ''}">
+                        <div class="flex items-center justify-between gap-3 mb-1">
+                            <span class="text-[11px] font-bold flex items-center gap-1.5 ${isAdminSender ? 'text-orange-100' : 'text-brand-600'}">
+                                <i class="fas ${isAdminSender ? 'fa-shield-alt' : 'fa-user-graduate'} text-[10px]"></i>
+                                ${escapeHtml(senderLabel)}
+                            </span>
+                            ${deleteBtnHtml}
+                        </div>
+                        ${textHtml}
+                        ${attachmentHtml}
+                        <div class="text-[10px] mt-1 text-right ${isAdminSender ? 'text-orange-100/90' : 'text-slate-400'}">${escapeHtml(timeStr)}${statusTickHtml}</div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderAdminChatHeaderDOM() {
+            const headerEl = document.getElementById('adminChatThreadHeader');
+            const inputEl = document.getElementById('adminChatInput');
+            if (!headerEl) return;
+
+            const st = window.adminChatState;
+            if (st.activeMode === 'general') {
+                headerEl.innerHTML = `
+                    <div class="flex items-center gap-3 min-w-0">
+                        <button type="button" onclick="setAdminChatMobileView('list')" class="lg:hidden text-slate-500 hover:text-brand-600 p-1.5 rounded-lg hover:bg-slate-100">
+                            <i class="fas fa-arrow-left"></i>
+                        </button>
+                        <div class="w-10 h-10 rounded-xl bg-brand-500 text-white flex items-center justify-center flex-shrink-0 shadow-sm">
+                            <i class="fas fa-bullhorn"></i>
+                        </div>
+                        <div class="min-w-0">
+                            <div class="font-bold text-slate-800 text-sm md:text-base truncate">General Chat (Academy Broadcast)</div>
+                            <div class="text-[11px] text-slate-500 truncate">Visible to active Initial, Beginner, Intermediate & Advance students</div>
+                        </div>
+                    </div>
+                    <span class="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-bold bg-orange-50 text-brand-700 border border-orange-200 px-2.5 py-1 rounded-full flex-shrink-0">
+                        <i class="fas fa-globe"></i> General
+                    </span>
+                `;
+                if (inputEl) inputEl.placeholder = 'Send a general message to all eligible students...';
+            } else {
+                const users = (window.cachedData && window.cachedData.users) || [];
+                const studentObj = users.find(u => String(u.username || '').trim().toLowerCase() === String(st.activeStudent || '').trim().toLowerCase());
+                const stuName = (studentObj && studentObj.username) || st.activeStudent || 'Student';
+                const stuLevel = (studentObj && studentObj.level) || '';
+                const stuBranch = (studentObj && studentObj.branch) || '';
+                const initialLetter = String(stuName).charAt(0).toUpperCase();
+
+                headerEl.innerHTML = `
+                    <div class="flex items-center gap-3 min-w-0">
+                        <button type="button" onclick="setAdminChatMobileView('list')" class="lg:hidden text-slate-500 hover:text-brand-600 p-1.5 rounded-lg hover:bg-slate-100">
+                            <i class="fas fa-arrow-left"></i>
+                        </button>
+                        <div class="w-10 h-10 rounded-full bg-secondary-900 text-white font-bold text-sm flex items-center justify-center flex-shrink-0 shadow-sm">
+                            ${escapeHtml(initialLetter)}
+                        </div>
+                        <div class="min-w-0">
+                            <div class="font-bold text-slate-800 text-sm md:text-base truncate">${escapeHtml(stuName)}</div>
+                            <div class="text-[11px] text-slate-500 truncate">${escapeHtml(stuLevel)}${stuBranch ? ' • ' + escapeHtml(stuBranch) : ''}</div>
+                        </div>
+                    </div>
+                    <span class="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 px-2.5 py-1 rounded-full flex-shrink-0">
+                        <i class="fas fa-bell"></i> Alerts Student
+                    </span>
+                `;
+                if (inputEl) inputEl.placeholder = `Message ${stuName} personally (shows alert)...`;
+            }
+        }
+
+        function updateAdminChatOlderBarDOM() {
+            const olderBar = document.getElementById('adminChatOlderBar');
+            if (!olderBar) return;
+            const st = window.adminChatState;
+            const key = getThreadKey(st.activeMode, st.activeStudent);
+            const msgs = st.messagesByKey[key] || [];
+            const hasMore = !!st.hasMoreByKey[key];
+
+            if (st.loadingOlder) {
+                olderBar.innerHTML = `<div class="inline-flex items-center gap-2 text-xs font-bold text-brand-600 bg-white border border-orange-100 px-3 py-1 rounded-full shadow-sm"><div class="loader w-3 h-3 border-2"></div> Loading older messages...</div>`;
+                olderBar.classList.remove('hidden');
+            } else if (hasMore) {
+                olderBar.innerHTML = `<button type="button" onclick="loadOlderAdminChatMessages()" class="text-xs font-bold text-brand-600 hover:text-brand-700 bg-white hover:bg-orange-50 border border-orange-200 px-3.5 py-1.5 rounded-full shadow-sm transition-colors"><i class="fas fa-arrow-up mr-1"></i> Scroll up or click to load older messages</button>`;
+                olderBar.classList.remove('hidden');
+            } else if (msgs.length > 0) {
+                olderBar.innerHTML = `<span class="text-[11px] text-slate-400 font-medium">Beginning of conversation</span>`;
+                olderBar.classList.remove('hidden');
+            } else {
+                olderBar.classList.add('hidden');
+            }
+        }
+
+        function renderAdminChatMessagesDOM(scrollMode = 'keep') {
+            const scrollArea = document.getElementById('adminChatScrollArea');
+            const listEl = document.getElementById('adminChatMessagesList');
+            if (!listEl || !scrollArea) return;
+
+            const st = window.adminChatState;
+            const key = getThreadKey(st.activeMode, st.activeStudent);
+            const msgs = st.messagesByKey[key] || [];
+
+            const prevScrollHeight = scrollArea.scrollHeight;
+            const prevScrollTop = scrollArea.scrollTop;
+
+            updateAdminChatOlderBarDOM();
+
+            if (st.loadingInitial && msgs.length === 0) {
+                listEl.innerHTML = `
+                    <div class="h-full flex flex-col items-center justify-center text-slate-400 py-12">
+                        <div class="loader mb-2"></div>
+                        <span class="text-xs font-medium">Loading recent messages...</span>
+                    </div>
+                `;
+                return;
+            }
+
+            if (msgs.length === 0) {
+                listEl.innerHTML = `
+                    <div data-chat-empty="1" class="h-full flex flex-col items-center justify-center text-center text-slate-400 px-6 py-12">
+                        <div class="w-14 h-14 rounded-2xl bg-orange-100 text-brand-500 flex items-center justify-center mb-3">
+                            <i class="fas ${st.activeMode === 'general' ? 'fa-bullhorn' : 'fa-comments'} text-2xl"></i>
+                        </div>
+                        <div class="text-sm font-bold text-slate-700">${st.activeMode === 'general' ? 'No general messages yet' : `Start a personal chat with ${escapeHtml(st.activeStudent || 'student')}`}</div>
+                        <p class="text-xs text-slate-400 mt-1 max-w-xs">Send text, photos, PDFs, documents, or videos. Only you can delete messages for everyone.</p>
+                    </div>
+                `;
+                return;
+            }
+
+            listEl.innerHTML = msgs.map(renderAdminChatMessageBubble).join('');
+
+            if (scrollMode === 'bottom') {
+                scrollArea.scrollTop = scrollArea.scrollHeight;
+            } else if (scrollMode === 'preserve') {
+                const diff = scrollArea.scrollHeight - prevScrollHeight;
+                scrollArea.scrollTop = Math.max(0, prevScrollTop + diff);
+            }
+        }
+
+        // Zero-flicker incremental DOM helpers
+        function appendAdminMessagesToDOM(newMsgs, shouldScrollBottom) {
+            const scrollArea = document.getElementById('adminChatScrollArea');
+            const listEl = document.getElementById('adminChatMessagesList');
+            if (!listEl || !scrollArea || !Array.isArray(newMsgs) || newMsgs.length === 0) return;
+
+            const emptyState = listEl.querySelector('[data-chat-empty="1"]');
+            if (emptyState) emptyState.remove();
+
+            const frag = document.createDocumentFragment();
+            const holder = document.createElement('div');
+            newMsgs.forEach(msg => {
+                if (listEl.querySelector(`[data-chat-id="${safeCssEscape(msg.id)}"]`)) return;
+                holder.innerHTML = renderAdminChatMessageBubble(msg);
+                if (holder.firstElementChild) frag.appendChild(holder.firstElementChild);
+            });
+            listEl.appendChild(frag);
+            updateAdminChatOlderBarDOM();
+
+            if (shouldScrollBottom) {
+                scrollArea.scrollTop = scrollArea.scrollHeight;
+            }
+        }
+
+        function replaceAdminOptimisticBubbleDOM(tempId, updatedMsg) {
+            const listEl = document.getElementById('adminChatMessagesList');
+            if (!listEl) return;
+            const node = listEl.querySelector(`[data-chat-id="${safeCssEscape(tempId)}"]`);
+            if (!node) return;
+            const holder = document.createElement('div');
+            holder.innerHTML = renderAdminChatMessageBubble(updatedMsg);
+            if (holder.firstElementChild) {
+                node.replaceWith(holder.firstElementChild);
+            }
+        }
+
+        function removeAdminChatNodesDOM(removedIds) {
+            const listEl = document.getElementById('adminChatMessagesList');
+            if (!listEl || !Array.isArray(removedIds) || removedIds.length === 0) return;
+            removedIds.forEach(id => {
+                const node = listEl.querySelector(`[data-chat-id="${safeCssEscape(id)}"]`);
+                if (node) node.remove();
+            });
+            const st = window.adminChatState;
+            const key = getThreadKey(st.activeMode, st.activeStudent);
+            if ((st.messagesByKey[key] || []).length === 0) {
+                renderAdminChatMessagesDOM('keep');
+            }
+        }
+
+        function applyMobileChatSplitLayout() {
+            const listPane = document.getElementById('adminChatListPane');
+            const threadPane = document.getElementById('adminChatThreadPane');
+            if (!listPane || !threadPane) return;
+
+            if (window.adminChatState.mobileView === 'chat') {
+                listPane.classList.add('hidden', 'lg:flex');
+                threadPane.classList.remove('hidden');
+                threadPane.classList.add('flex');
+            } else {
+                listPane.classList.remove('hidden');
+                listPane.classList.add('flex');
+                threadPane.classList.add('hidden', 'lg:flex');
+            }
+        }
+
+        window.setAdminChatMobileView = function(view) {
+            window.adminChatState.mobileView = view;
+            applyMobileChatSplitLayout();
+        };
+
+        // --- PAGE RENDERER ---
+        function renderAdminChatboxPage(data) {
+            const counts = getSidebarCounts(data);
+            const eligibleCount = getEligibleChatStudents().length;
+
+            return `
+            <div class="glass-panel w-full max-w-6xl rounded-2xl overflow-hidden fade-in shadow-2xl flex flex-col h-full md:h-[90vh]">
+                <div class="flex h-full relative">
+                    ${getAdminSidebar('chatbox', counts.unrankedCount, counts.expiredCount, counts.pendingCount, counts.pendingAttCount, counts.initialCount, counts.tieupCount, counts.puzzleTestActive)}
+
+                    <div id="sidebarOverlay" onclick="toggleSidebar()" class="absolute inset-0 bg-black/50 z-40 hidden md:hidden fade-in"></div>
+
+                    <div class="flex-grow flex flex-col bg-slate-50 overflow-hidden w-full">
+                        <header class="bg-white border-b border-slate-200 p-4 md:p-5 flex justify-between items-center sticky top-0 z-20 flex-shrink-0">
+                            <div class="flex items-center gap-3">
+                                <button onclick="toggleSidebar()" class="md:hidden text-slate-500 hover:text-brand-600 p-2"><i class="fas fa-bars text-xl"></i></button>
+                                <div>
+                                    <h2 class="text-lg md:text-2xl font-bold text-slate-800 flex items-center gap-2">
+                                        <span>Chatbox</span>
+                                        <span class="text-xs font-bold bg-brand-100 text-brand-700 px-2.5 py-0.5 rounded-full">${eligibleCount} Eligible</span>
+                                    </h2>
+                                </div>
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <button type="button" onclick="refreshAdminChatbox(true)" class="text-brand-600 hover:bg-brand-50 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors">
+                                    <i class="fas fa-sync-alt mr-1"></i> <span class="hidden md:inline">Refresh</span>
+                                </button>
+                            </div>
+                        </header>
+
+                        <!-- MAIN SPLIT CHAT WORKSPACE -->
+                        <div class="flex-grow flex min-h-0 overflow-hidden">
+                            <!-- LEFT PANE: GENERAL + ELIGIBLE STUDENTS LIST -->
+                            <div id="adminChatListPane" class="w-full lg:w-80 xl:w-88 bg-white border-r border-slate-200 flex flex-col min-h-0 flex-shrink-0">
+                                <div class="p-3 border-b border-slate-100 bg-slate-50 space-y-2 flex-shrink-0">
+                                    <div class="relative">
+                                        <input type="text" id="adminChatSearchInput" value="${escapeHtml(window.adminChatState.studentSearch)}" oninput="handleAdminChatSearch(this.value)" placeholder="Search student name..." class="w-full pl-8 pr-3 py-2 text-xs rounded-xl border border-slate-200 focus:border-brand-500 outline-none bg-white">
+                                        <i class="fas fa-search absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs"></i>
+                                    </div>
+                                    <div class="flex flex-wrap gap-1">
+                                        ${['all', 'Initial', 'Beginner', 'Intermediate', 'Advance'].map(cat => {
+                                            const active = window.adminChatState.levelFilter === cat;
+                                            return `<button type="button" onclick="setAdminChatLevelFilter('${cat}')" class="px-2 py-1 rounded-lg text-[10px] font-bold transition-colors ${active ? 'bg-brand-600 text-white shadow-sm' : 'bg-white border border-slate-200 text-slate-600 hover:border-brand-300'}">${cat === 'all' ? 'All' : cat}</button>`;
+                                        }).join('')}
+                                    </div>
+                                </div>
+                                <div id="adminChatDirectoryList" class="flex-grow overflow-y-auto"></div>
+                            </div>
+
+                            <!-- RIGHT PANE: ACTIVE CONVERSATION THREAD -->
+                            <div id="adminChatThreadPane" class="flex-grow flex flex-col min-h-0 bg-orange-50/30">
+                                <div id="adminChatThreadHeader" class="bg-white border-b border-slate-200 px-4 py-3 flex items-center justify-between gap-3 flex-shrink-0"></div>
+
+                                <div id="adminChatScrollArea" class="flex-grow overflow-y-auto p-4 md:p-6 flex flex-col gap-3">
+                                    <div id="adminChatOlderBar" class="hidden text-center pb-1"></div>
+                                    <div id="adminChatMessagesList" class="flex flex-col gap-3 flex-grow"></div>
+                                </div>
+
+                                <!-- Attachment Preview -->
+                                <div id="adminChatFilePreview" class="hidden px-4 py-2 bg-orange-50 border-t border-orange-200 flex items-center justify-between gap-2 flex-shrink-0">
+                                    <div class="flex items-center gap-2 min-w-0 text-xs font-bold text-brand-700">
+                                        <i id="adminChatFileIcon" class="fas fa-paperclip flex-shrink-0"></i>
+                                        <span id="adminChatFileName" class="truncate"></span>
+                                    </div>
+                                    <button type="button" onclick="clearAdminChatFile()" class="text-red-500 hover:text-red-700 p-1 flex-shrink-0" title="Remove attachment">
+                                        <i class="fas fa-times-circle"></i>
+                                    </button>
+                                </div>
+
+                                <!-- Message Composer -->
+                                <form id="adminChatForm" onsubmit="handleSendAdminChat(event)" class="p-3 md:p-4 bg-white border-t border-slate-200 flex items-end gap-2.5 flex-shrink-0">
+                                    <input type="file" id="adminChatFileInput" accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt" class="hidden" onchange="handleAdminChatFileSelect(event)">
+                                    <button type="button" onclick="document.getElementById('adminChatFileInput').click()" class="w-10 h-10 md:w-11 md:h-11 rounded-xl bg-slate-100 hover:bg-orange-100 text-slate-600 hover:text-brand-600 flex items-center justify-center flex-shrink-0 transition-colors" title="Attach Photo, PDF, Document, or Video">
+                                        <i class="fas fa-paperclip text-base"></i>
+                                    </button>
+                                    <textarea id="adminChatInput" rows="1" placeholder="Type a message..." onkeydown="handleAdminChatKeydown(event)" class="flex-grow resize-none max-h-28 border border-slate-200 focus:border-brand-500 rounded-xl px-3.5 py-2.5 text-xs md:text-sm outline-none bg-slate-50 focus:bg-white transition-colors"></textarea>
+                                    <button type="submit" id="adminChatSendBtn" class="px-4 h-10 md:h-11 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-xs md:text-sm flex items-center justify-center gap-2 flex-shrink-0 shadow-sm transition-colors">
+                                        <i class="fas fa-paper-plane"></i> <span class="hidden sm:inline">Send</span>
+                                    </button>
+                                </form>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            `;
+        }
+
+        // --- THREAD LOADING & LAZY SCROLLING ---
+        async function loadInitialActiveThread() {
+            const st = window.adminChatState;
+            const mode = st.activeMode;
+            const stu = mode === 'personal' ? st.activeStudent : '';
+            const key = getThreadKey(mode, stu);
+
+            renderAdminChatHeaderDOM();
+            renderAdminChatStudentListDOM();
+
+            if (st.initializedByKey[key]) {
+                renderAdminChatMessagesDOM('bottom');
+                pollAdminChatUpdates();
+                return;
+            }
+
+            st.loadingInitial = true;
+            renderAdminChatMessagesDOM('keep');
+
+            const res = await fetchChatMessagesAPI({
+                channel: mode,
+                student: stu,
+                limit: CHAT_PAGE_SIZE
+            });
+
+            st.loadingInitial = false;
+            if (res && res.success) {
+                const pendingTemp = (st.messagesByKey[key] || []).filter(m => String(m.id).startsWith('tmp_'));
+                const serverMsgs = Array.isArray(res.messages) ? res.messages : [];
+                st.messagesByKey[key] = serverMsgs.concat(pendingTemp);
+                st.hasMoreByKey[key] = !!res.hasMore;
+                st.versionByKey[key] = res.version || '';
+                st.initializedByKey[key] = true;
+            }
+
+            if (getThreadKey(st.activeMode, st.activeStudent) === key) {
+                renderAdminChatMessagesDOM('bottom');
+            }
+        }
+
+        window.loadOlderAdminChatMessages = async function() {
+            const st = window.adminChatState;
+            const mode = st.activeMode;
+            const stu = mode === 'personal' ? st.activeStudent : '';
+            const key = getThreadKey(mode, stu);
+
+            if (st.loadingOlder || !st.hasMoreByKey[key]) return;
+            const currentMsgs = st.messagesByKey[key] || [];
+            const firstServerMsg = currentMsgs.find(m => !String(m.id).startsWith('tmp_'));
+            if (!firstServerMsg) return;
+
+            st.loadingOlder = true;
+            updateAdminChatOlderBarDOM();
+
+            const res = await fetchChatMessagesAPI({
+                channel: mode,
+                student: stu,
+                limit: CHAT_PAGE_SIZE,
+                beforeId: firstServerMsg.id
+            });
+
+            st.loadingOlder = false;
+            if (res && res.success) {
+                const older = Array.isArray(res.messages) ? res.messages : [];
+                const existingIds = new Set(currentMsgs.map(m => String(m.id)));
+                const uniqueOlder = older.filter(m => !existingIds.has(String(m.id)));
+                st.messagesByKey[key] = uniqueOlder.concat(currentMsgs);
+                st.hasMoreByKey[key] = !!res.hasMore;
+            }
+
+            if (getThreadKey(st.activeMode, st.activeStudent) === key) {
+                renderAdminChatMessagesDOM('preserve');
+            }
+        };
+
+        async function pollAdminChatUpdates() {
+            const st = window.adminChatState;
+            if (document.hidden || st.loadingInitial || st.loadingOlder || st.pollingInFlight) return;
+
+            const mode = st.activeMode;
+            const stu = mode === 'personal' ? st.activeStudent : '';
+            const key = getThreadKey(mode, stu);
+            const currentMsgs = st.messagesByKey[key] || [];
+            const serverMsgs = currentMsgs.filter(m => !String(m.id).startsWith('tmp_'));
+            const lastId = serverMsgs.length > 0 ? serverMsgs[serverMsgs.length - 1].id : '';
+            const loadedIds = serverMsgs.map(m => String(m.id));
+
+            st.pollingInFlight = true;
+            try {
+                const [deltaRes, summaryRes] = await Promise.all([
+                    fetchChatMessagesAPI({
+                        channel: mode,
+                        student: stu,
+                        limit: CHAT_PAGE_SIZE,
+                        afterId: lastId,
+                        loadedIds: loadedIds,
+                        clientVer: st.versionByKey[key] || ''
+                    }),
+                    fetchChatSummaryAPI(st.summaryVersion || '')
+                ]);
+
+                if (summaryRes && summaryRes.success) {
+                    if (summaryRes.version) st.summaryVersion = summaryRes.version;
+                    if (!summaryRes.unchanged) {
+                        st.summary = {
+                            personal: summaryRes.personal || {},
+                            general: summaryRes.general || null
+                        };
+                        renderAdminChatStudentListDOM();
+                    }
+                }
+
+                if (!deltaRes || !deltaRes.success) return;
+                if (getThreadKey(st.activeMode, st.activeStudent) !== key) return;
+                if (deltaRes.version) st.versionByKey[key] = deltaRes.version;
+                if (deltaRes.unchanged) return;
+
+                let updated = (st.messagesByKey[key] || []).slice();
+
+                if (Array.isArray(deltaRes.removedIds) && deltaRes.removedIds.length > 0) {
+                    const remSet = new Set(deltaRes.removedIds.map(String));
+                    updated = updated.filter(m => !remSet.has(String(m.id)));
+                    st.messagesByKey[key] = updated;
+                    removeAdminChatNodesDOM(deltaRes.removedIds);
+                }
+
+                if (Array.isArray(deltaRes.messages) && deltaRes.messages.length > 0) {
+                    const existingIds = new Set(updated.map(m => String(m.id)));
+                    const incoming = deltaRes.messages.filter(m => !existingIds.has(String(m.id)));
+                    if (incoming.length > 0) {
+                        const scrollArea = document.getElementById('adminChatScrollArea');
+                        const nearBottom = scrollArea
+                            ? (scrollArea.scrollHeight - scrollArea.scrollTop - scrollArea.clientHeight) < 100
+                            : true;
+
+                        st.messagesByKey[key] = updated.concat(incoming);
+                        appendAdminMessagesToDOM(incoming, nearBottom);
+
+                        if (incoming.some(m => String(m.senderRole || '').toLowerCase() !== 'admin')) {
+                            playAdminChatChime();
+                        }
+                    }
+                }
+            } finally {
+                st.pollingInFlight = false;
+            }
+        }
+
+        function startAdminChatPolling() {
+            stopAdminChatPolling();
+            const scheduleNext = () => {
+                adminChatPollTimer = setTimeout(async () => {
+                    await pollAdminChatUpdates();
+                    scheduleNext();
+                }, CHAT_FAST_POLL_MS);
+            };
+            scheduleNext();
+        }
+
+        function stopAdminChatPolling() {
+            if (adminChatPollTimer) {
+                clearTimeout(adminChatPollTimer);
+                adminChatPollTimer = null;
+            }
+        }
+
+        // --- INTERACTION HANDLERS ---
+        window.selectAdminChatGeneral = function() {
+            window.adminChatState.activeMode = 'general';
+            window.adminChatState.activeStudent = null;
+            window.adminChatState.mobileView = 'chat';
+            applyMobileChatSplitLayout();
+            loadInitialActiveThread();
+        };
+
+        window.selectAdminChatStudent = function(username) {
+            window.adminChatState.activeMode = 'personal';
+            window.adminChatState.activeStudent = username;
+            window.adminChatState.mobileView = 'chat';
+            applyMobileChatSplitLayout();
+            loadInitialActiveThread();
+        };
+
+        window.handleAdminChatSearch = function(val) {
+            window.adminChatState.studentSearch = val || '';
+            renderAdminChatStudentListDOM();
+        };
+
+        window.setAdminChatLevelFilter = function(cat) {
+            window.adminChatState.levelFilter = cat;
+            const app = document.getElementById('app');
+            if (app && window.cachedData) {
+                const searchVal = window.adminChatState.studentSearch;
+                renderAdminChatboxShellOnly();
+                const searchEl = document.getElementById('adminChatSearchInput');
+                if (searchEl) searchEl.value = searchVal;
+            }
+        };
+
+        function renderAdminChatboxShellOnly() {
+            const app = document.getElementById('app');
+            if (!app || !window.cachedData) return;
+            app.innerHTML = renderAdminChatboxPage(window.cachedData);
+            attachAdminChatScrollListener();
+            renderAdminChatStudentListDOM();
+            renderAdminChatHeaderDOM();
+            renderAdminChatMessagesDOM('bottom');
+            applyMobileChatSplitLayout();
+        }
+
+        function attachAdminChatScrollListener() {
+            const scrollArea = document.getElementById('adminChatScrollArea');
+            if (!scrollArea) return;
+            scrollArea.addEventListener('scroll', () => {
+                const st = window.adminChatState;
+                if (st.loadingOlder || st.loadingInitial) return;
+                const key = getThreadKey(st.activeMode, st.activeStudent);
+                if (scrollArea.scrollTop <= 40 && st.hasMoreByKey[key]) {
+                    window.loadOlderAdminChatMessages();
+                }
+            });
+        }
+
+        window.handleAdminChatKeydown = function(e) {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                const form = document.getElementById('adminChatForm');
+                if (form) form.requestSubmit();
+            }
+        };
+
+        window.handleAdminChatFileSelect = function(event) {
+            const file = event.target.files && event.target.files[0];
+            if (!file) return;
+
+            if (file.size > 15 * 1024 * 1024) {
+                showToast('File too large! Maximum attachment size is 15MB.', 'error');
+                event.target.value = '';
+                return;
+            }
+
+            window.adminChatState.pendingFile = file;
+            const preview = document.getElementById('adminChatFilePreview');
+            const nameEl = document.getElementById('adminChatFileName');
+            const iconEl = document.getElementById('adminChatFileIcon');
+
+            if (nameEl) nameEl.textContent = `${file.name} (${(file.size / (1024 * 1024)).toFixed(2)} MB)`;
+            if (iconEl) {
+                const mime = String(file.type || '').toLowerCase();
+                if (mime.startsWith('image/')) iconEl.className = 'fas fa-image flex-shrink-0 text-emerald-600';
+                else if (mime.startsWith('video/')) iconEl.className = 'fas fa-video flex-shrink-0 text-purple-600';
+                else if (mime.includes('pdf')) iconEl.className = 'fas fa-file-pdf flex-shrink-0 text-red-600';
+                else iconEl.className = 'fas fa-file-alt flex-shrink-0 text-blue-600';
+            }
+            if (preview) preview.classList.remove('hidden');
+        };
+
+        window.clearAdminChatFile = function() {
+            window.adminChatState.pendingFile = null;
+            const input = document.getElementById('adminChatFileInput');
+            const preview = document.getElementById('adminChatFilePreview');
+            if (input) input.value = '';
+            if (preview) preview.classList.add('hidden');
+        };
+
+        function readFileAsBase64(file) {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = (e) => {
+                    const result = String(e.target.result || '');
+                    const commaIdx = result.indexOf(',');
+                    resolve(commaIdx >= 0 ? result.substring(commaIdx + 1) : result);
+                };
+                reader.onerror = () => reject(new Error('Failed to read file.'));
+                reader.readAsDataURL(file);
+            });
+        }
+
+        // Instant WhatsApp-style Optimistic Send with Background Queue
+        window.handleSendAdminChat = function(event) {
+            event.preventDefault();
+            const st = window.adminChatState;
+            const inputEl = document.getElementById('adminChatInput');
+            const text = inputEl ? inputEl.value.trim() : '';
+            const file = st.pendingFile;
+
+            if (!text && !file) return;
+            if (st.activeMode === 'personal' && !st.activeStudent) {
+                showToast('Please select a student first.', 'error');
+                return;
+            }
+
+            const mode = st.activeMode;
+            const stu = mode === 'personal' ? st.activeStudent : '';
+            const key = getThreadKey(mode, stu);
+            const recipient = mode === 'general' ? 'ALL' : stu;
+            const tempId = 'tmp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+            const localPreviewUrl = (file && String(file.type || '').startsWith('image/')) ? URL.createObjectURL(file) : '';
+            const senderName = (window.currentUser && window.currentUser.username) || 'Admin';
+
+            const optimisticMsg = {
+                id: tempId,
+                timestamp: new Date().toISOString(),
+                channel: mode,
+                sender: senderName,
+                senderRole: 'admin',
+                recipient: recipient,
+                message: text,
+                fileUrl: '',
+                fileId: '',
+                fileName: file ? file.name : '',
+                fileType: file ? (file.type || 'application/octet-stream') : '',
+                localPreviewUrl: localPreviewUrl,
+                _status: 'sending'
+            };
+
+            // Clear input instantly so Admin can send rapid-fire messages
+            if (inputEl) {
+                inputEl.value = '';
+                inputEl.focus();
+            }
+            window.clearAdminChatFile();
+
+            const list = st.messagesByKey[key] || [];
+            list.push(optimisticMsg);
+            st.messagesByKey[key] = list;
+            st.initializedByKey[key] = true;
+            appendAdminMessagesToDOM([optimisticMsg], true);
+
+            // Immediately update sidebar preview optimistically
+            const previewText = text || (file ? ('[File] ' + file.name) : '[Attachment]');
+            if (mode === 'general') {
+                const prevCount = (st.summary.general && st.summary.general.totalCount) || 0;
+                st.summary.general = { lastMessage: previewText, lastTimestamp: optimisticMsg.timestamp, lastSender: senderName, lastSenderRole: 'admin', totalCount: prevCount + 1 };
+            } else {
+                const sKey = String(stu).trim().toLowerCase();
+                const prevCount = (st.summary.personal[sKey] && st.summary.personal[sKey].totalCount) || 0;
+                st.summary.personal[sKey] = { lastMessage: previewText, lastTimestamp: optimisticMsg.timestamp, lastSender: senderName, lastSenderRole: 'admin', totalCount: prevCount + 1 };
+            }
+            renderAdminChatStudentListDOM();
+
+            st.sendQueue.push({ tempId, mode, stu, key, recipient, senderName, text, file, localPreviewUrl });
+            processAdminChatSendQueue();
+        };
+
+        async function processAdminChatSendQueue() {
+            const st = window.adminChatState;
+            if (st.isProcessingQueue) return;
+            st.isProcessingQueue = true;
+
+            while (st.sendQueue.length > 0) {
+                const job = st.sendQueue.shift();
+                try {
+                    let fileData = '';
+                    let fileName = '';
+                    let mimeType = '';
+                    if (job.file) {
+                        fileData = await readFileAsBase64(job.file);
+                        fileName = job.file.name;
+                        mimeType = job.file.type || 'application/octet-stream';
+                    }
+
+                    const res = await sendChatMessageAPI({
+                        channel: job.mode,
+                        sender: job.senderName,
+                        senderRole: 'admin',
+                        recipient: job.recipient,
+                        message: job.text,
+                        fileData: fileData,
+                        fileName: fileName,
+                        mimeType: mimeType
+                    });
+
+                    const list = st.messagesByKey[job.key] || [];
+                    const idx = list.findIndex(m => String(m.id) === String(job.tempId));
+
+                    if (res && res.success && res.messageObj) {
+                        const confirmed = { ...res.messageObj, _status: 'sent' };
+                        if (idx >= 0) list[idx] = confirmed;
+                        else if (!list.some(m => String(m.id) === String(confirmed.id))) list.push(confirmed);
+
+                        if (res.version) {
+                            st.versionByKey[job.key] = res.version;
+                            st.summaryVersion = '';
+                        }
+                        if (getThreadKey(st.activeMode, st.activeStudent) === job.key) {
+                            replaceAdminOptimisticBubbleDOM(job.tempId, confirmed);
+                        }
+                    } else {
+                        if (idx >= 0) {
+                            list[idx]._status = 'failed';
+                            if (getThreadKey(st.activeMode, st.activeStudent) === job.key) {
+                                replaceAdminOptimisticBubbleDOM(job.tempId, list[idx]);
+                            }
+                        }
+                        showToast((res && res.message) || 'Failed to send message.', 'error');
+                    }
+                } catch (err) {
+                    const list = st.messagesByKey[job.key] || [];
+                    const idx = list.findIndex(m => String(m.id) === String(job.tempId));
+                    if (idx >= 0) {
+                        list[idx]._status = 'failed';
+                        if (getThreadKey(st.activeMode, st.activeStudent) === job.key) {
+                            replaceAdminOptimisticBubbleDOM(job.tempId, list[idx]);
+                        }
+                    }
+                    showToast('Error sending message: ' + err.message, 'error');
+                } finally {
+                    if (job.localPreviewUrl) {
+                        setTimeout(() => { try { URL.revokeObjectURL(job.localPreviewUrl); } catch (e) {} }, 2000);
+                    }
+                }
+            }
+
+            st.isProcessingQueue = false;
+        }
+
+        window.handleDeleteAdminChatMessage = async function(msgId, btn) {
+            if (!confirm('Delete this message permanently for BOTH student and admin?')) return;
+            const origHtml = btn.innerHTML;
+            btn.disabled = true;
+            btn.innerHTML = `<i class="fas fa-spinner fa-spin"></i>`;
+
+            const res = await deleteChatMessageAPI(msgId);
+            if (res && res.success) {
+                const st = window.adminChatState;
+                Object.keys(st.messagesByKey).forEach(k => {
+                    st.messagesByKey[k] = (st.messagesByKey[k] || []).filter(m => String(m.id) !== String(msgId));
+                    if (res.version) st.versionByKey[k] = res.version;
+                });
+                st.summaryVersion = '';
+                removeAdminChatNodesDOM([msgId]);
+                showToast('Message deleted for everyone.', 'success');
+
+                fetchChatSummaryAPI('').then(s => {
+                    if (s && s.success) {
+                        if (s.version) st.summaryVersion = s.version;
+                        st.summary = { personal: s.personal || {}, general: s.general || null };
+                        renderAdminChatStudentListDOM();
+                    }
+                });
+            } else {
+                btn.disabled = false;
+                btn.innerHTML = origHtml;
+                showToast((res && res.message) || 'Failed to delete message.', 'error');
+            }
+        };
+
+        // --- NAVIGATION & SIDEBAR ---
+        window.navigateTo = function(viewName) {
+            if (ROUTES[viewName]) {
+                stopAdminChatPolling();
+                window.location.href = ROUTES[viewName];
+            }
+        };
+
+        window.toggleSidebar = function() {
+            const sidebar = document.getElementById('adminSidebar');
+            const overlay = document.getElementById('sidebarOverlay');
+            if (!sidebar || !overlay) return;
+            if (sidebar.classList.contains('-translate-x-full')) {
+                sidebar.classList.remove('-translate-x-full');
+                overlay.classList.remove('hidden');
+            } else {
+                sidebar.classList.add('-translate-x-full');
+                overlay.classList.add('hidden');
+            }
+        };
+
+        window.handleLogout = function() {
+            stopAdminChatPolling();
+            window.currentUser = null;
+            sessionStorage.removeItem('cta_session_user');
+            showToast('Logged out', 'info');
+            setTimeout(() => {
+                window.location.href = ROUTES.login;
+            }, 300);
+        };
+
+        // --- INITIALIZATION & REFRESH ---
+        window.refreshAdminChatbox = async function(notify = false) {
+            const [users, settings, attendance, summaryRes] = await Promise.all([
+                fetchUsers(),
+                fetchSettings(),
+                fetchAttendance(),
+                fetchChatSummaryAPI('')
+            ]);
+
+            if (Array.isArray(users)) {
+                window.cachedData = {
+                    users: users,
+                    settings: settings || {},
+                    attendance: attendance || []
+                };
+            }
+            if (summaryRes && summaryRes.success) {
+                window.adminChatState.summaryVersion = summaryRes.version || '';
+                window.adminChatState.summary = {
+                    personal: summaryRes.personal || {},
+                    general: summaryRes.general || null
+                };
+            }
+
+            const st = window.adminChatState;
+            const key = getThreadKey(st.activeMode, st.activeStudent);
+            st.initializedByKey[key] = false;
+            st.versionByKey[key] = '';
+            renderAdminChatStudentListDOM();
+            await loadInitialActiveThread();
+
+            if (notify) showToast('Chatbox refreshed', 'info');
+        };
+
+        async function loadAdminChatbox() {
+            const rawSession = sessionStorage.getItem('cta_session_user');
+            if (!rawSession) {
+                window.location.href = ROUTES.login;
+                return;
+            }
+
+            let sessionUser;
+            try {
+                sessionUser = JSON.parse(rawSession);
+            } catch (e) {
+                sessionStorage.removeItem('cta_session_user');
+                window.location.href = ROUTES.login;
+                return;
+            }
+
+            if (sessionUser.role !== 'admin') {
+                window.location.href = sessionUser.status === 'tieup' ? ROUTES.adminAttendance : ROUTES.student;
+                return;
+            }
+
+            window.currentUser = sessionUser;
+            const app = document.getElementById('app');
+
+            try {
+                const [users, settings, attendance, summaryRes] = await Promise.all([
+                    fetchUsers(),
+                    fetchSettings(),
+                    fetchAttendance(),
+                    fetchChatSummaryAPI('')
+                ]);
+
+                if (!Array.isArray(users)) {
+                    app.innerHTML = `
+                        <div class="glass-panel rounded-xl p-8 text-center max-w-md mx-auto">
+                            <i class="fas fa-wifi text-3xl text-red-500 mb-3"></i>
+                            <h2 class="font-bold text-lg text-slate-800 mb-2">Connection Error</h2>
+                            <p class="text-slate-500 text-sm mb-4">Unable to reach Academy Server. Please check your connection and try again.</p>
+                            <button onclick="loadAdminChatbox()" class="bg-brand-600 hover:bg-brand-700 text-white font-bold px-5 py-2.5 rounded-lg text-sm transition-colors">Retry</button>
+                        </div>
+                    `;
+                    return;
+                }
+
+                window.cachedData = {
+                    users: users || [],
+                    settings: settings || {},
+                    attendance: attendance || []
+                };
+
+                if (summaryRes && summaryRes.success) {
+                    window.adminChatState.summaryVersion = summaryRes.version || '';
+                    window.adminChatState.summary = {
+                        personal: summaryRes.personal || {},
+                        general: summaryRes.general || null
+                    };
+                }
+
+                app.innerHTML = renderAdminChatboxPage(window.cachedData);
+                attachAdminChatScrollListener();
+                applyMobileChatSplitLayout();
+                await loadInitialActiveThread();
+                startAdminChatPolling();
+            } catch (err) {
+                console.error('loadAdminChatbox error:', err);
+                showToast('Failed to load Chatbox', 'error');
+            }
+        }
+
+        document.addEventListener('visibilitychange', () => {
+            if (!document.hidden) pollAdminChatUpdates();
+        });
+
+        loadAdminChatbox();
+    </script>
+</body>
+</html>
